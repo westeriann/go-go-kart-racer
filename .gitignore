@@ -1,0 +1,6 @@
+.godot/
+*.log
+*.err
+shots/
+export/
+*.tmp

@@ -1,0 +1,55 @@
+class_name ChaseCamera
+extends Camera3D
+## Lagging chase cam: swings out in drifts, widens FOV with speed, shakes on hits.
+
+var target: Kart
+var trauma := 0.0
+var _yaw := 0.0
+var _rng := RandomNumberGenerator.new()
+
+
+func _ready() -> void:
+	fov = 72.0
+	near = 0.1
+	far = 900.0
+
+
+func snap_to_target() -> void:
+	if target == null:
+		return
+	_yaw = target.yaw
+	var back := Vector3(sin(_yaw), 0, cos(_yaw))
+	position = target.position + back * 6.4 + Vector3.UP * 2.5
+	look_at_from_position(position, target.position + Vector3.UP - back * 4.0, Vector3.UP)
+	reset_physics_interpolation()
+
+
+func add_trauma(v: float) -> void:
+	trauma = clampf(trauma + v, 0.0, 1.0)
+
+
+func _physics_process(delta: float) -> void:
+	if target == null:
+		return
+	var desired_yaw := target.yaw + (target.drift_dir * -0.22 if target.drifting else 0.0)
+	_yaw = lerp_angle(_yaw, desired_yaw, 1.0 - exp(-5.5 * delta))
+	var sf := clampf(absf(target.speed) / target.max_speed, 0.0, 1.4)
+	var back := Vector3(sin(_yaw), 0, cos(_yaw))
+	var tp := target.global_position
+	var desired := tp + back * (6.2 + sf * 1.0) + Vector3.UP * (2.4 + sf * 0.2)
+	var p := global_position
+	p.x = lerpf(p.x, desired.x, 1.0 - exp(-12.0 * delta))
+	p.z = lerpf(p.z, desired.z, 1.0 - exp(-12.0 * delta))
+	p.y = lerpf(p.y, desired.y, 1.0 - exp(-6.0 * delta))
+	global_position = p
+	var look := tp + Vector3.UP * 1.0 - back * 4.0
+	if look.distance_to(p) > 0.1:
+		look_at(look, Vector3.UP)
+	var boosting := 1.0 if target.boost_time > 0.0 else 0.0
+	fov = lerpf(fov, 70.0 + sf * 8.0 + boosting * 10.0, 1.0 - exp(-4.0 * delta))
+	if target.wall_hit > 0.6:
+		add_trauma(0.08)
+	trauma = maxf(0.0, trauma - delta * 1.5)
+	var s := trauma * trauma
+	h_offset = _rng.randf_range(-1, 1) * s * 0.35
+	v_offset = _rng.randf_range(-1, 1) * s * 0.35

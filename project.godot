@@ -1,0 +1,34 @@
+; Engine configuration file.
+; Pocket Rocket Rally: an early-2000s style kart racer.
+
+config_version=5
+
+[application]
+
+config/name="Pocket Rocket Rally"
+config/description="An original kart racer in the style of 2000-2004 console and PC arcade racers."
+run/main_scene="res://scenes/main.tscn"
+config/features=PackedStringArray("4.7", "GL Compatibility")
+
+[autoload]
+
+Synth="*res://scripts/synth.gd"
+
+[display]
+
+window/size/viewport_width=854
+window/size/viewport_height=480
+window/size/window_width_override=1708
+window/size/window_height_override=960
+window/stretch/mode="viewport"
+
+[physics]
+
+common/physics_ticks_per_second=60
+common/physics_interpolation=true
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+anti_aliasing/quality/msaa_3d=0

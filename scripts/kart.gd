@@ -1,0 +1,639 @@
+class_name Kart
+extends CharacterBody3D
+## Arcade kart: fake-but-fun physics. A driver (player or AI) writes the in_* inputs,
+## the kart turns them into speed, hop-drifts, boosts, tricks and spin-outs.
+
+signal popup(text: String, color: Color)
+signal boosted
+signal spoke(kart: Kart, text: String, kind: String)
+
+const GRAVITY := 24.0
+const DRIFT_TIERS := [0.55, 1.15, 1.9]
+const DRIFT_BOOST := [0.45, 0.85, 1.3]
+const DRIFT_NAMES := ["DRIFT BOOST!", "SUPER DRIFT!", "ULTRA DRIFT!"]
+const TIER_COLORS := [Color(0.35, 0.7, 1.0), Color(1.0, 0.55, 0.1), Color(1.0, 0.3, 1.0)]
+const BASE_SPEED := 27.0
+const BASE_ACCEL := 15.0
+const BASE_TURN := 2.0
+
+# Identity and stats
+var racer: Dictionary
+var racer_name := ""
+var color := Color.WHITE
+var is_player := false
+var max_speed := BASE_SPEED
+var accel := BASE_ACCEL
+var turn_rate := BASE_TURN
+var weight := 1.0
+
+# Inputs written by a driver every physics frame
+var in_throttle := 0.0
+var in_brake := 0.0
+var in_steer := 0.0
+var in_drift := false
+var in_nitro := false
+
+# Motion state
+var speed := 0.0
+var yaw := 0.0
+var frozen := true
+var surface_mult := 1.0
+var rubber := 1.0
+var drifting := false
+var drift_dir := 0
+var drift_charge := 0.0
+var drift_tier := -1
+var boost_time := 0.0
+var boost_mult := 1.0
+var nitro := 0.0
+var nitro_active := false
+var spin_time := 0.0
+var stall_time := 0.0
+var shield_time := 0.0
+var rush_time := 0.0
+var airtime := 0.0
+var trick_time := -1.0
+var trick_done := false
+var slip_time := 0.0
+var pad_cooldown := 0.0
+var _drift_prev := false
+var _drift_hold := 0.0
+var _was_grounded := true
+var _hop := 0.0
+var _hop_v := 0.0
+var _vis_yaw := 0.0
+var _vis_spin := 0.0
+var _wheel_rot := 0.0
+var _up := Vector3.UP
+var wall_hit := 0.0
+
+# Race bookkeeping (owned by Race)
+var track_offset := 0.0
+var lateral := 0.0
+var raw_lap := 0
+var sector_mask := 0
+var total_progress := 0.0
+var place := 1
+var finished := false
+var finish_time := 0.0
+var last_good_offset := 0.0
+var item := ""
+var item_roll := 0.0
+var lap_start := 0.0
+var lap_times: Array[float] = []
+var respawns := 0
+
+# Visual parts
+var visual: Node3D
+var rig: DriverRig
+var bubble: Label3D
+var _speak_cd := 0.0
+var _bubble_t := 0.0
+var wheels: Array[Node3D] = []
+var front_wheels: Array[Node3D] = []
+var sparks: Array[CPUParticles3D] = []
+var flames: Array[CPUParticles3D] = []
+var shield_mesh: MeshInstance3D
+var blob: MeshInstance3D
+var _ray_params: PhysicsRayQueryParameters3D
+
+
+func setup(data: Dictionary, player := false) -> void:
+	racer = data
+	racer_name = data["full"]
+	color = data.get("paint", data["color"])
+	is_player = player
+	max_speed = BASE_SPEED * float(data["speed"])
+	accel = BASE_ACCEL * float(data["accel"])
+	turn_rate = BASE_TURN * float(data["handling"])
+	weight = float(data["weight"])
+	collision_layer = 2
+	collision_mask = 1
+	floor_snap_length = 0.6
+	floor_max_angle = deg_to_rad(50.0)
+	var cs := CollisionShape3D.new()
+	var sphere := SphereShape3D.new()
+	sphere.radius = 0.55
+	cs.shape = sphere
+	cs.position = Vector3(0, 0.55, 0)
+	add_child(cs)
+	build_visual()
+
+
+func forward() -> Vector3:
+	return Vector3(-sin(yaw), 0.0, -cos(yaw))
+
+
+func right() -> Vector3:
+	return Vector3(cos(yaw), 0.0, -sin(yaw))
+
+
+func teleport(pos: Vector3, new_yaw: float) -> void:
+	position = pos
+	yaw = new_yaw
+	rotation = Vector3(0, yaw, 0)
+	speed = 0.0
+	velocity = Vector3.ZERO
+	drifting = false
+	drift_charge = 0.0
+	trick_time = -1.0
+	reset_physics_interpolation()
+
+
+func add_nitro(v: float) -> void:
+	nitro = clampf(nitro + v, 0.0, 100.0)
+
+
+func say(text: String, c := Color(1, 0.9, 0.2)) -> void:
+	popup.emit(text, c)
+
+
+func apply_boost(duration: float, mult: float) -> void:
+	if boost_time <= 0.0:
+		boost_mult = 1.0
+	boost_time = maxf(boost_time, duration)
+	boost_mult = maxf(boost_mult, mult)
+	speed = maxf(speed, max_speed * minf(mult, 1.18))
+	boosted.emit()
+
+
+## Returns true when the hit landed.
+func spin_out() -> bool:
+	if rush_time > 0.0:
+		return false
+	if shield_time > 0.0:
+		shield_time = 0.0
+		say("BLOCKED!", Color(0.4, 0.9, 1.0))
+		react("happy", 0.6)
+		return false
+	spin_time = 1.1
+	react("hurt")
+	drifting = false
+	drift_charge = 0.0
+	boost_time = 0.0
+	nitro_active = false
+	return true
+
+
+func _physics_process(delta: float) -> void:
+	if frozen:
+		velocity = Vector3(0.0, velocity.y - GRAVITY * delta, 0.0)
+		move_and_slide()
+		if is_on_floor():
+			velocity.y = 0.0
+		_update_visual(delta)
+		return
+	_tick_timers(delta)
+	var grounded := is_on_floor()
+	var fwd := forward()
+	var rgt := right()
+
+	# --- Hop, drift and trick input ---
+	var drift_pressed := in_drift and not _drift_prev
+	_drift_prev = in_drift
+	_drift_hold = _drift_hold + delta if in_drift else 0.0
+	if spin_time > 0.0:
+		drifting = false
+		drift_charge = 0.0
+	if grounded:
+		if drift_pressed and spin_time <= 0.0:
+			_hop_v = 3.4
+		if in_drift and not drifting and _drift_hold < 0.4 and absf(in_steer) > 0.3 and speed > 10.0 and spin_time <= 0.0:
+			drifting = true
+			drift_dir = 1 if in_steer > 0.0 else -1
+			drift_charge = 0.0
+			drift_tier = -1
+	elif drift_pressed and airtime > 0.05 and trick_time < 0.0 and not trick_done and spin_time <= 0.0:
+		trick_time = 0.0
+		if is_player:
+			Sfx.play("trick")
+	if drifting:
+		if not in_drift:
+			_release_drift()
+		elif speed < 7.0:
+			drifting = false
+			drift_charge = 0.0
+		else:
+			var into := clampf(in_steer * drift_dir, 0.0, 1.0)
+			if grounded:
+				drift_charge += delta * (0.8 + 0.45 * into)
+			add_nitro(5.0 * delta)
+			var tier := _tier_for(drift_charge)
+			if tier != drift_tier:
+				drift_tier = tier
+				if is_player and tier >= 0:
+					Sfx.play("tier", tier)
+	if trick_time >= 0.0:
+		trick_time += delta
+		if trick_time >= 0.42:
+			trick_time = -1.0
+			trick_done = true
+
+	# --- Nitro (Burnout-style: you earn it by driving dangerously) ---
+	nitro_active = in_nitro and nitro > 0.0 and spin_time <= 0.0 and stall_time <= 0.0
+	if nitro_active:
+		nitro = maxf(0.0, nitro - 32.0 * delta)
+		apply_boost(0.12, 1.32)
+
+	# --- Steering ---
+	var rate := 0.0
+	if spin_time <= 0.0 and stall_time <= 0.0:
+		if drifting:
+			var into_amt := in_steer * drift_dir
+			rate = drift_dir * turn_rate * lerpf(0.5, 1.5, (into_amt + 1.0) * 0.5)
+		else:
+			var steer_scale := clampf(absf(speed) / 6.0, 0.0, 1.0)
+			var high := clampf(absf(speed) / (max_speed * 1.4), 0.0, 1.0)
+			rate = in_steer * turn_rate * steer_scale * (1.0 - 0.3 * high)
+			if speed < -0.5:
+				rate = -rate
+	if not grounded:
+		rate *= 0.4
+	yaw -= rate * delta
+
+	# --- Speed ---
+	var top := max_speed * surface_mult * rubber
+	if boost_time > 0.0:
+		top = maxf(top, max_speed * boost_mult * (1.0 if surface_mult >= 1.0 else 0.85))
+	if spin_time > 0.0 or stall_time > 0.0:
+		speed = move_toward(speed, 0.0, 30.0 * delta)
+	elif grounded:
+		if in_brake > 0.1 and in_throttle < 0.5:
+			if speed > 0.5:
+				speed = move_toward(speed, 0.0, 34.0 * in_brake * delta)
+			else:
+				speed = move_toward(speed, -9.0, 12.0 * delta)
+		elif in_throttle > 0.05:
+			if speed < top:
+				var curve := 1.3 - 0.65 * clampf(speed / max_speed, 0.0, 1.0)
+				speed = minf(speed + accel * curve * in_throttle * delta, top)
+		else:
+			speed = move_toward(speed, 0.0, 7.0 * delta)
+		if speed > top:
+			speed = move_toward(speed, top, 16.0 * delta)
+	else:
+		speed = move_toward(speed, 0.0, 1.0 * delta)
+
+	# --- Move ---
+	var slide := rgt * (-drift_dir * 1.8) if drifting else Vector3.ZERO
+	var h := fwd * speed + slide
+	if grounded:
+		var n := get_floor_normal()
+		var hv := h - n * h.dot(n)
+		if hv.length() > 0.01:
+			hv = hv.normalized() * h.length()
+		velocity = hv
+	else:
+		velocity = Vector3(h.x, velocity.y - GRAVITY * delta, h.z)
+	rotation = Vector3(0.0, yaw, 0.0)
+	move_and_slide()
+
+	# Walls: lose speed by how square the hit was, then glance off.
+	for i in get_slide_collision_count():
+		var c := get_slide_collision(i)
+		var n := c.get_normal()
+		if absf(n.y) < 0.55:
+			var impact := -fwd.dot(n)
+			if impact > 0.15:
+				speed *= 1.0 - 0.6 * impact
+				wall_hit = maxf(wall_hit, impact)
+				if impact > 0.6 and rig:
+					rig.emote("angry", 0.7)
+				var along := (fwd - n * fwd.dot(n))
+				along.y = 0.0
+				if along.length() > 0.05:
+					var target_yaw := atan2(-along.x, -along.z)
+					yaw = lerp_angle(yaw, target_yaw, 0.35 * impact)
+				if drifting and impact > 0.5:
+					drifting = false
+					drift_charge = 0.0
+
+	# Air time, tricks and landings.
+	var now_grounded := is_on_floor()
+	if not now_grounded:
+		airtime += delta
+	elif not _was_grounded:
+		_on_land()
+	_was_grounded = now_grounded
+	_update_visual(delta)
+
+
+func _tick_timers(delta: float) -> void:
+	boost_time = maxf(0.0, boost_time - delta)
+	if boost_time <= 0.0:
+		boost_mult = 1.0
+	spin_time = maxf(0.0, spin_time - delta)
+	stall_time = maxf(0.0, stall_time - delta)
+	shield_time = maxf(0.0, shield_time - delta)
+	rush_time = maxf(0.0, rush_time - delta)
+	pad_cooldown = maxf(0.0, pad_cooldown - delta)
+	wall_hit = maxf(0.0, wall_hit - delta * 3.0)
+	_speak_cd = maxf(0.0, _speak_cd - delta)
+	if _bubble_t > 0.0:
+		_bubble_t -= delta
+		if _bubble_t <= 0.0 and bubble:
+			bubble.visible = false
+
+
+func _tier_for(charge: float) -> int:
+	var t := -1
+	for i in DRIFT_TIERS.size():
+		if charge >= DRIFT_TIERS[i]:
+			t = i
+	return t
+
+
+func _release_drift() -> void:
+	var tier := _tier_for(drift_charge)
+	drifting = false
+	drift_charge = 0.0
+	drift_tier = -1
+	if tier >= 0:
+		apply_boost(DRIFT_BOOST[tier], 1.3 + 0.06 * tier)
+		add_nitro(4.0 * (tier + 1))
+		say(DRIFT_NAMES[tier], TIER_COLORS[tier])
+		if tier >= 1:
+			react("boost", 0.35)
+		if is_player:
+			Sfx.play("boost")
+
+
+func _on_land() -> void:
+	if trick_time >= 0.0:
+		trick_time = -1.0
+		trick_done = false
+		speed *= 0.45
+		spin_time = 0.5
+		say("WIPEOUT!", Color(1, 0.3, 0.3))
+		react("hurt")
+		if is_player:
+			Sfx.play("wipeout")
+	elif trick_done:
+		trick_done = false
+		apply_boost(0.8, 1.38)
+		add_nitro(20.0)
+		say("TRICK! +NITRO", Color(0.3, 1.0, 0.6))
+		react("happy", 0.5)
+		if is_player:
+			Sfx.play("boost")
+	elif airtime > 0.45:
+		apply_boost(0.5, 1.25)
+		say("BIG AIR!", Color(0.5, 0.85, 1.0))
+		if rig:
+			rig.emote("excited", 0.8)
+	airtime = 0.0
+	_hop = 0.0
+
+
+# ---------------------------------------------------------------- visuals
+
+const REACT_EMOTION := {"taunt": "happy", "hurt": "dizzy", "happy": "happy", "angry": "angry",
+	"boost": "excited", "win": "cheer", "lose": "sad"}
+
+
+## Emote, and sometimes say a line (rate-limited). Race decides who hears it.
+func react(kind: String, chance := 1.0) -> void:
+	var e: String = REACT_EMOTION.get(kind, "happy")
+	if rig:
+		var dur := 1.4
+		if kind == "win" or kind == "lose":
+			dur = 999.0
+		elif e == "dizzy":
+			dur = 1.1
+		rig.emote(e, dur)
+	if _speak_cd > 0.0 or randf() > chance:
+		return
+	var lines: Dictionary = racer.get("lines", {})
+	var opts: Array = lines.get(kind, [])
+	if opts.is_empty():
+		return
+	_speak_cd = 3.0
+	spoke.emit(self, opts[randi() % opts.size()], kind)
+
+
+func show_bubble(text: String) -> void:
+	if bubble == null:
+		return
+	bubble.text = text
+	bubble.visible = true
+	_bubble_t = 1.8
+	bubble.scale = Vector3.ONE * 0.3
+	create_tween().tween_property(bubble, "scale", Vector3.ONE, 0.2).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+## Point the driver's head at another kart for a moment.
+func look_at_kart(other: Node3D, dur := 0.8) -> void:
+	if rig:
+		rig.look_local(global_transform.basis.inverse() * (other.global_position - global_position), dur)
+
+
+func build_visual() -> void:
+	visual = Node3D.new()
+	add_child(visual)
+	# Deliberately simple: a handful of chunky blocks, octagonal wheels.
+	var paint := Retro.mat(color, null, Vector3.ONE, true)
+	var accent := Retro.mat(racer.get("trim", racer.get("accent", Color.WHITE)))
+	var dark := Retro.mat(Color(0.12, 0.12, 0.14))
+	_box(Vector3(1.5, 0.34, 2.1), Vector3(0, 0.45, 0.05), paint)
+	_box(Vector3(1.1, 0.26, 0.7), Vector3(0, 0.42, -1.3), paint)
+	_box(Vector3(1.8, 0.2, 0.26), Vector3(0, 0.3, -1.62), dark)
+	_box(Vector3(1.7, 0.1, 0.42), Vector3(0, 1.0, 1.1), accent)
+	_box(Vector3(0.2, 0.4, 0.2), Vector3(0, 0.78, 1.1), dark)
+	_box(Vector3(0.6, 0.2, 0.3), Vector3(0, 0.5, 1.2), Retro.mat(Color(0.7, 0.7, 0.75), null, Vector3.ONE, true))
+	for x: float in [-0.38, 0.38]:
+		_box(Vector3(0.22, 0.12, 0.06), Vector3(x, 0.5, -1.66), Retro.glow(Color(1, 0.95, 0.7), 1.5))
+	for x: float in [-0.15, 0.15]:
+		flames.append(_particles(Color(1.0, 0.6, 0.15), Vector3(x, 0.5, 1.4), Vector3(0, 0.2, 1), 3.0, 0.18, 14))
+	# Racing number: a plate on the nose and one on the back for the chase cam.
+	var num := int(racer.get("number", 0))
+	if num > 0:
+		var plate := Retro.mat(Color(0.96, 0.96, 0.94))
+		_box(Vector3(0.62, 0.02, 0.44), Vector3(0, 0.56, -1.3), plate)
+		_box(Vector3(0.66, 0.4, 0.04), Vector3(0, 0.76, 1.24), plate)
+		for side in 2:
+			var l := Label3D.new()
+			l.text = str(num)
+			l.font = Retro.font()
+			l.font_size = 64
+			l.pixel_size = 0.0055
+			l.modulate = Color(0.08, 0.08, 0.12)
+			l.outline_size = 0
+			l.shaded = false
+			l.double_sided = false
+			if side == 0:
+				l.position = Vector3(0, 0.575, -1.3)
+				l.rotation = Vector3(-PI / 2, 0, 0)
+			else:
+				l.position = Vector3(0, 0.76, 1.265)
+			visual.add_child(l)
+	# Driver
+	rig = DriverRig.new(racer)
+	rig.position = Vector3(0, 0.55, 0.3)
+	visual.add_child(rig)
+	# Wheels: [x, z, radius]
+	for w in [[-0.85, -0.85, 0.36], [0.85, -0.85, 0.36], [-0.92, 0.85, 0.44], [0.92, 0.85, 0.44]]:
+		var pivot := Node3D.new()
+		pivot.position = Vector3(w[0], w[2], w[1])
+		visual.add_child(pivot)
+		var spinner := Node3D.new()
+		pivot.add_child(spinner)
+		var tire := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = w[2]
+		cm.bottom_radius = w[2]
+		cm.height = 0.36
+		cm.radial_segments = 8
+		cm.rings = 1
+		tire.mesh = cm
+		tire.material_override = dark
+		tire.rotation = Vector3(0, 0, PI / 2)
+		spinner.add_child(tire)
+		var hub := MeshInstance3D.new()
+		var hm := BoxMesh.new()
+		hm.size = Vector3(0.38, w[2] * 0.8, 0.16)
+		hub.mesh = hm
+		hub.material_override = accent
+		spinner.add_child(hub)
+		wheels.append(spinner)
+		if w[1] < 0.0:
+			front_wheels.append(pivot)
+		else:
+			sparks.append(_particles(TIER_COLORS[0], Vector3(w[0], 0.1, w[1] + 0.3), Vector3(0, 1, 1), 4.0, 0.3, 20))
+	# Shield bubble
+	shield_mesh = MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 1.8
+	sm.height = 3.2
+	sm.radial_segments = 10
+	sm.rings = 5
+	shield_mesh.mesh = sm
+	shield_mesh.material_override = Retro.transparent(Retro.glow(Color(0.4, 0.85, 1.0, 0.3), 1.2))
+	shield_mesh.position = Vector3(0, 0.9, 0)
+	shield_mesh.visible = false
+	visual.add_child(shield_mesh)
+	# Speech bubble for rivals' one-liners.
+	bubble = Label3D.new()
+	bubble.font = Retro.font()
+	bubble.font_size = 64
+	bubble.pixel_size = 0.009
+	bubble.outline_size = 16
+	bubble.modulate = Color(1, 1, 1)
+	bubble.outline_modulate = color.darkened(0.55)
+	bubble.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	bubble.position = Vector3(0, 3.1, 0)
+	bubble.visible = false
+	add_child(bubble)
+	# Blob shadow (no real-time shadows in 2002).
+	blob = MeshInstance3D.new()
+	var q := PlaneMesh.new()
+	q.size = Vector2(2.4, 3.0)
+	blob.mesh = q
+	var bm := Retro.transparent(Retro.unshaded(Color.WHITE, Retro.blob()))
+	bm.render_priority = -1
+	blob.material_override = bm
+	blob.top_level = true
+	blob.visible = false
+	add_child(blob)
+
+
+func _box(size: Vector3, pos: Vector3, m: Material) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var b := BoxMesh.new()
+	b.size = size
+	mi.mesh = b
+	mi.material_override = m
+	mi.position = pos
+	visual.add_child(mi)
+	return mi
+
+func _particles(c: Color, pos: Vector3, dir: Vector3, vel: float, life: float, amount: int) -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.amount = amount
+	p.lifetime = life
+	p.emitting = false
+	p.local_coords = false
+	p.direction = dir
+	p.spread = 30.0
+	p.initial_velocity_min = vel * 0.6
+	p.initial_velocity_max = vel
+	p.gravity = Vector3(0, -9, 0)
+	p.scale_amount_min = 0.6
+	p.scale_amount_max = 1.2
+	var q := QuadMesh.new()
+	q.size = Vector2(0.18, 0.18)
+	var m := Retro.glow(Color.WHITE, 3.0)
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.vertex_color_use_as_albedo = true
+	q.material = m
+	p.mesh = q
+	p.color = c
+	p.position = pos
+	visual.add_child(p)
+	return p
+
+
+func _update_visual(delta: float) -> void:
+	if visual == null:
+		return
+	# Hop
+	_hop_v -= 28.0 * delta
+	_hop = maxf(0.0, _hop + _hop_v * delta)
+	if _hop <= 0.0:
+		_hop_v = maxf(_hop_v, 0.0)
+	# Tilt toward the ground normal.
+	var target_up := get_floor_normal() if is_on_floor() else Vector3.UP
+	_up = _up.lerp(target_up, 1.0 - exp(-10.0 * delta)).normalized()
+	var local_up := (global_transform.basis.inverse() * _up).normalized()
+	# Drift angle, spin-out and trick spins.
+	var target_vis := -drift_dir * 0.45 if drifting else 0.0
+	_vis_yaw = lerp_angle(_vis_yaw, target_vis, 1.0 - exp(-9.0 * delta))
+	if spin_time > 0.0:
+		_vis_spin += delta * 14.0
+	elif trick_time >= 0.0:
+		_vis_spin = trick_time / 0.42 * TAU
+	else:
+		_vis_spin = lerp_angle(_vis_spin, 0.0, 1.0 - exp(-12.0 * delta))
+	var tilt := Quaternion(Vector3.UP, local_up)
+	var b := Basis(tilt) * Basis(Vector3.UP, _vis_yaw + _vis_spin)
+	# Body roll in turns: a cheap but effective trick.
+	b = b * Basis(Vector3.FORWARD, -in_steer * 0.06 * clampf(speed / max_speed, 0.0, 1.0))
+	visual.transform = Transform3D(b, Vector3(0, _hop, 0))
+	# Wheels
+	_wheel_rot -= speed * delta / 0.4
+	for w in wheels:
+		w.rotation = Vector3(_wheel_rot, 0, 0)
+	for fw in front_wheels:
+		fw.rotation = Vector3(0, -in_steer * 0.45, 0)
+	# Sparks show drift tier, flames show boost.
+	var tier := _tier_for(drift_charge) if drifting else -1
+	for s in sparks:
+		s.emitting = tier >= 0 and is_on_floor()
+		if tier >= 0:
+			s.color = TIER_COLORS[tier]
+	var boosting := boost_time > 0.0
+	for f in flames:
+		f.emitting = boosting
+		f.color = Color(0.4, 0.7, 1.0) if nitro_active else Color(1.0, 0.55, 0.12)
+	shield_mesh.visible = shield_time > 0.0 or rush_time > 0.0
+	if rig:
+		rig.steer = in_steer if spin_time <= 0.0 else 0.0
+		rig.speed_frac = clampf(absf(speed) / max_speed, 0.0, 1.4)
+		rig.boosting = boost_time > 0.0
+		rig.drifting = drifting
+		rig.airborne = not is_on_floor() and airtime > 0.15
+		if spin_time > 0.0:
+			rig.emote("dizzy", spin_time)
+		rig.animate(delta)
+	# Blob shadow follows the ground under the kart.
+	if is_inside_tree():
+		if _ray_params == null:
+			_ray_params = PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.ZERO, 1)
+		_ray_params.from = global_position + Vector3.UP * 0.5
+		_ray_params.to = global_position + Vector3.DOWN * 20.0
+		var hit := get_world_3d().direct_space_state.intersect_ray(_ray_params)
+		if hit:
+			var n: Vector3 = hit["normal"]
+			blob.global_transform = Transform3D(Basis(Quaternion(Vector3.UP, n)) * Basis(Vector3.UP, yaw), hit["position"] + n * 0.04)
+			blob.visible = true
+		else:
+			blob.visible = false
