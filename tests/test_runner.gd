@@ -7,8 +7,12 @@ var failed := 0
 
 func _initialize() -> void:
 	GameInput.setup()
+	# Never read or write the player's real settings file.
+	Settings.path = "user://test_settings.cfg"
+	Settings._loaded = true
 	await process_frame
-	for t: String in ["test_track_geometry", "test_item_weights", "test_characters", "test_drift_boost", "test_lap_logic"]:
+	for t: String in ["test_track_geometry", "test_item_weights", "test_characters", "test_drift_boost",
+			"test_lap_logic", "test_settings_file", "test_menu_screens", "test_custom_kart", "test_intro"]:
 		if await call(t) != true:
 			failed += 1
 			push_error("FAIL %s: did not finish" % t)
@@ -28,6 +32,128 @@ func check(cond: bool, label: String) -> void:
 		failed += 1
 		push_error("FAIL " + label)
 		print("  FAIL ", label)
+
+
+func test_settings_file() -> bool:
+	Settings.master = 30
+	Settings.laps = 5
+	Settings.chatter = false
+	Settings.paint = 4
+	Settings.number = 42
+	Settings.save()
+	Settings.master = 80
+	Settings.laps = 3
+	Settings.chatter = true
+	Settings.paint = 0
+	Settings.number = 7
+	Settings.load_file()
+	check(Settings.master == 30 and Settings.laps == 5 and not Settings.chatter, "settings survive a save and load")
+	check(Settings.paint == 4 and Settings.number == 42, "kart customization survives a save and load")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Settings.path))
+	_reset_settings()
+	return true
+
+
+func _reset_settings() -> void:
+	Settings.master = 80
+	Settings.music = 70
+	Settings.effects = 90
+	Settings.laps = 3
+	Settings.difficulty = 1
+	Settings.chatter = true
+	Settings.shake = true
+	Settings.racer = 0
+	Settings.track = 0
+	Settings.paint = 0
+	Settings.trim = 0
+	Settings.number = 7
+
+
+## Every menu screen opens with something focused (gamepad players are never stuck),
+## stays inside the 854x480 canvas, and Back returns focus to where it was.
+func test_menu_screens() -> bool:
+	var menu := Menu.new()
+	root.add_child(menu)
+	await _frames(3)
+	var screen := Rect2(Vector2(-1, -1), Vector2(856, 482))
+	var opens := {"title": Callable(), "race": menu._open_race, "customize": menu._open_customize,
+		"howto": menu._open_howto, "settings": menu._open_settings}
+	for name: String in opens:
+		if opens[name].is_valid():
+			opens[name].call()
+		await _frames(3)
+		var top: Control = menu._stack.back()
+		var f := root.gui_get_focus_owner()
+		check(f != null and top.is_ancestor_of(f), "menu %s: something on the screen has focus" % name)
+		var off := 0
+		for n in top.find_children("*", "Control", true, false):
+			var c := n as Control
+			if c.is_visible_in_tree() and c.size.x > 0.0 and not screen.encloses(c.get_global_rect()):
+				off += 1
+				print("    off-screen: %s %s" % [c.get_class(), c.get_global_rect()])
+		check(off == 0, "menu %s: everything fits on screen" % name)
+		if name != "title":
+			menu._pop()
+			await _frames(2)
+			var back := root.gui_get_focus_owner()
+			check(back != null and menu._stack[0].is_ancestor_of(back), "menu %s: back returns focus to the title" % name)
+	# Settings rows chain through both columns so a gamepad reaches all of them.
+	var panel := SettingsPanel.new()
+	root.add_child(panel)
+	await _frames(2)
+	var seen := {}
+	var cur: Control = panel.rows[0]
+	for i in panel.rows.size():
+		seen[cur] = true
+		cur = cur.get_node(cur.focus_neighbor_bottom)
+	check(seen.size() == panel.rows.size(), "settings: down reaches every row (%d)" % seen.size())
+	panel.free()
+	menu.free()
+	return true
+
+
+func test_custom_kart() -> bool:
+	Settings.paint = 2
+	Settings.trim = 3
+	Settings.number = 42
+	var race := Race.new()
+	root.add_child(race)
+	race.setup(0, 3, {"laps": 1, "no_hud": true, "seed": 5})
+	check(race.player.color == Settings.PAINTS[2][1], "your kart wears your paint")
+	check(int(race.player.racer["number"]) == 42, "your kart carries your number")
+	var rival: Kart = race.karts[0] if race.karts[0] != race.player else race.karts[1]
+	check(rival.color == rival.racer["color"] and int(rival.racer["number"]) > 0, "rivals keep their own paint and number")
+	race.free()
+	_reset_settings()
+	return true
+
+
+## The intro cutscene plays every racer, hands over to the countdown, and can be skipped.
+func test_intro() -> bool:
+	var race := Race.new()
+	root.add_child(race)
+	race.setup(1, 0, {"laps": 1, "autopilot": true, "seed": 9})
+	await _frames(2)
+	var intro := race.intro
+	check(intro != null and intro.shots.size() == race.karts.size(), "intro has a shot for every racer")
+	check(intro != null and intro.shots.back()[0] == race.player, "your racer gets the last shot")
+	var limit := int((intro.total + 1.0) * 60.0) if intro else 0
+	var f := 0
+	while race.state == "intro" and f < limit:
+		await process_frame
+		f += 1
+	check(race.state == "countdown", "intro hands over to the countdown (%.1f s)" % (f / 60.0))
+	check(race.camera.current, "the chase camera takes over after the intro")
+	race.free()
+	race = Race.new()
+	root.add_child(race)
+	race.setup(0, 0, {"laps": 1, "autopilot": true, "seed": 9})
+	await _frames(30)
+	race.intro.skip()
+	await _frames(2)
+	check(race.state == "countdown" and race.intro == null, "Enter skips the intro")
+	race.free()
+	return true
 
 
 func test_track_geometry() -> bool:

@@ -274,6 +274,9 @@ func play(sfx: String, arg := 0) -> void:
 			voice(0, 990, 0.18, 0.14, 1.0, 0.08)
 		"wipeout":
 			voice(0, 500, 0.5, 0.12, 0.2)
+		"whoosh":
+			# Front-end panel swoosh: a short rising noise sweep.
+			voice(4, 900, 0.16, 0.035, 5.0)
 		# ---- Callouts and the podium ----
 		"letter":
 			# Each popup letter blips in a little higher than the last.

@@ -74,13 +74,40 @@ fanfare, an air horn, confetti and fireworks. If you finish off the podium, your
 in front of it. The results board slides in when the ceremony ends. Press ENTER to skip the
 ceremony.
 
+## Menus, settings and your kart
+
+The title screen has Race, Customize kart, How to play, Settings and Quit. Everything works
+with keyboard, gamepad or mouse: up and down move the cursor, left and right change a value,
+Enter confirms and Esc goes back.
+
+- **Race:** pick a racer, a track and 1 to 5 laps. The screen shows the racer's stats, their
+  catchphrase and a map of the track.
+- **Customize kart:** pick a paint colour, trim colour and racing number (1 to 99) for your
+  kart. The kart on the turntable updates as you change them, and rivals keep their own
+  colours and numbers.
+- **Settings:** master, music and effects volume, fullscreen, classic 480p rendering, laps,
+  rival difficulty (Easy, Normal, Hard), driver chatter and camera shake. Changes save as you
+  make them, to `user://settings.cfg`.
+- **Pause** (Esc) has Resume, Restart race, Settings and Quit to menu.
+
+The menus and HUD copy early-2000s console racers: slanted outlined plates, chunky italic
+numbers, a bouncing arrow on whatever is selected, segmented volume bars, and panels that
+swoosh in from the side.
+
+## Pre-race intro
+
+Before the countdown the camera flies over the track with its name card. Then it cuts to
+each rival on the grid, from the front of the grid back. Each close-up has a TV-style
+caption with the racer's name and number, and a comic speech balloon that types out their
+catchphrase. Your racer comes last, then the camera swings down behind your kart for the
+countdown. Press Enter to skip.
+
 ## Tests
 
 ```
 godot --headless --path . --import
 godot --headless --path . --fixed-fps 60 --script res://tests/test_runner.gd
-godot --path . --rendering-driver opengl3 --script res://tests/capture.gd
+godot --path . --rendering-driver opengl3 --fixed-fps 60 --script res://tests/capture.gd
 ```
 
-The test runner checks track geometry, item odds, drift and boost, and lap counting. It
-also runs a full 1-lap AI race on each track. `capture.gd` writes screenshots to `shots/`.
+The test runner checks track geometry, item odds, drift and boost, lap counting, saving\nsettings, kart customization and the intro. It checks that every menu screen has something\nselected, fits the 480p screen and returns the cursor when you go back. It also runs a full\n1-lap AI race on each track. `capture.gd` writes screenshots to `shots/`.

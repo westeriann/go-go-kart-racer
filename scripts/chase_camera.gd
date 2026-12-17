@@ -50,6 +50,6 @@ func _physics_process(delta: float) -> void:
 	if target.wall_hit > 0.6:
 		add_trauma(0.08)
 	trauma = maxf(0.0, trauma - delta * 1.5)
-	var s := trauma * trauma
+	var s := trauma * trauma if Settings.shake else 0.0
 	h_offset = _rng.randf_range(-1, 1) * s * 0.35
 	v_offset = _rng.randf_range(-1, 1) * s * 0.35

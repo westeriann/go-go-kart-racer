@@ -25,6 +25,9 @@ var racer_index := 0
 var autopilot := false
 var results_shown := false
 var podium: Podium
+var intro: Intro
+## Racing numbers for the AI karts, by racer index.
+const AI_NUMBERS := [3, 12, 21, 5, 44, 9, 17, 88]
 var rng := RandomNumberGenerator.new()
 var _last_count := 4
 var _accel_hold := -1.0
@@ -61,10 +64,19 @@ func setup(t_index: int, r_index: int, opts := {}) -> void:
 		hud.race = self
 		add_child(hud)
 		player.popup.connect(hud.popup)
+		hud.action.connect(_on_hud_action)
 	Sfx.set_value("music_style", int(td["music"]))
 	Sfx.set_value("engine_on", true)
 	if bool(opts.get("skip_countdown", false)):
 		_start_race()
+	elif hud and not bool(opts.get("skip_intro", false)):
+		intro = Intro.new()
+		add_child(intro)
+		intro.setup(self)
+		intro.finished.connect(func() -> void:
+			intro = null
+			state = "countdown"
+			timer = 3.0)
 
 
 func _add(n: Node) -> void:
@@ -122,7 +134,13 @@ func _spawn_karts(r_index: int) -> void:
 		var k := Kart.new()
 		var ri: int = order[slot]
 		var is_p := ri == r_index
-		k.setup(GameData.RACERS[ri], is_p)
+		var data: Dictionary
+		if is_p:
+			data = Settings.player_racer(ri)
+		else:
+			data = GameData.RACERS[ri].duplicate()
+			data["number"] = AI_NUMBERS[ri % AI_NUMBERS.size()]
+		k.setup(data, is_p)
 		k.spoke.connect(_on_spoke)
 		var row := slot / 2
 		var o := track.length - 6.0 - row * 7.0 - (3.0 if slot % 2 == 1 else 0.0)
@@ -137,7 +155,8 @@ func _spawn_karts(r_index: int) -> void:
 			player = k
 			drivers[k] = AIDriver.new(k, track, 999, 1.0) if autopilot else null
 		else:
-			drivers[k] = AIDriver.new(k, track, rng.randi(), rng.randf_range(0.95, 1.0))
+			var pace := Settings.ai_pace()
+			drivers[k] = AIDriver.new(k, track, rng.randi(), rng.randf_range(pace[0], pace[1]))
 
 
 # ---------------------------------------------------------------- loop
@@ -147,10 +166,12 @@ func _physics_process(delta: float) -> void:
 		return
 	match state:
 		"intro":
-			timer += delta
-			if timer > 1.0:
-				state = "countdown"
-				timer = 3.0
+			# With a HUD the intro cutscene runs and ends the intro itself.
+			if intro == null:
+				timer += delta
+				if timer > 1.0:
+					state = "countdown"
+					timer = 3.0
 		"countdown":
 			timer -= delta
 			var c := int(ceil(timer))
@@ -433,7 +454,8 @@ func _update_rubber() -> void:
 			k.rubber = 1.0
 		elif d != null:
 			var diff := k.total_progress - lead
-			k.rubber = clampf(1.0 - diff * 0.0009, 0.88, 1.12) * d.skill
+			var band: float = Settings.ai_pace()[2]
+			k.rubber = clampf(1.0 - diff * 0.0009 * band, 1.0 - 0.12 * band, 1.0 + 0.12 * band) * d.skill
 
 
 func _kart_interactions(delta: float) -> void:
@@ -574,12 +596,18 @@ func _show_results() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if state == "intro" and intro:
+		if event.is_action_pressed("ui_accept") or event.is_action_pressed("pause"):
+			get_viewport().set_input_as_handled()
+			intro.skip()
+		return
 	if state == "results":
 		if podium and not podium.done:
 			if event.is_action_pressed("ui_accept") or event.is_action_pressed("pause"):
 				podium.skip()
 			return
-		if event.is_action_pressed("ui_accept"):
+		# With a HUD, the focused results button takes Enter; these are shortcuts.
+		if hud == null and event.is_action_pressed("ui_accept"):
 			exit_requested.emit("retry")
 		elif event.is_action_pressed("next_track"):
 			exit_requested.emit("next")
@@ -587,14 +615,35 @@ func _unhandled_input(event: InputEvent) -> void:
 			exit_requested.emit("menu")
 		return
 	if event.is_action_pressed("pause") and state != "intro":
-		var p := not get_tree().paused
-		get_tree().paused = p
-		Sfx.set_value("engine_on", not p)
-		if hud:
-			hud.set_paused(p)
+		get_viewport().set_input_as_handled()
+		_set_paused(not get_tree().paused)
 	elif get_tree().paused and event.is_action_pressed("to_menu"):
 		get_tree().paused = false
 		exit_requested.emit("menu")
+
+
+func _set_paused(p: bool) -> void:
+	if get_tree().paused == p:
+		return
+	get_tree().paused = p
+	Sfx.set_value("engine_on", not p)
+	if hud:
+		hud.set_paused(p)
+
+
+func _on_hud_action(name: String) -> void:
+	match name:
+		"resume":
+			_set_paused(false)
+		"restart":
+			get_tree().paused = false
+			exit_requested.emit("retry")
+		"next":
+			get_tree().paused = false
+			exit_requested.emit("next")
+		"menu":
+			get_tree().paused = false
+			exit_requested.emit("menu")
 
 
 const MOODS := {"taunt": "happy", "hurt": "hurt", "happy": "happy", "angry": "angry",
@@ -602,6 +651,8 @@ const MOODS := {"taunt": "happy", "hurt": "hurt", "happy": "happy", "angry": "an
 
 
 func _on_spoke(k: Kart, text: String, kind: String) -> void:
+	if not Settings.chatter:
+		return
 	var mood: String = MOODS.get(kind, "happy")
 	var pitch := float(k.racer.get("pitch", 1.0))
 	if k == player:

@@ -1,5 +1,6 @@
-# Renders screenshots of the cast, the menu and both tracks mid-race into shots/.
-# godot --path . --rendering-driver opengl3 --script res://tests/capture.gd
+# Renders screenshots of the cast, every menu screen, the intro, both tracks mid-race,
+# the pause menu and the podium into shots/. Fixed fps keeps the timings exact:
+# godot --path . --rendering-driver opengl3 --fixed-fps 60 --script res://tests/capture.gd
 extends SceneTree
 
 
@@ -10,13 +11,35 @@ func _initialize() -> void:
 	await _lineup()
 	var menu := Menu.new()
 	root.add_child(menu)
-	await _wait(70)
-	_shot("menu")
+	await _wait(50)
+	_shot("menu_title")
+	for screen: Array in [["race", menu._open_race], ["howto", menu._open_howto], ["settings", menu._open_settings]]:
+		screen[1].call()
+		await _wait(40)
+		_shot("menu_%s" % screen[0])
+		menu._pop()
+		await _wait(5)
+	# Show a custom paint job without saving it.
+	Settings.paint = 6
+	Settings.trim = 3
+	Settings.number = 42
+	menu._refresh_preview()
+	menu._open_customize()
+	await _wait(40)
+	_shot("menu_customize")
 	menu.free()
 	for ti in GameData.TRACKS.size():
 		var race := Race.new()
 		root.add_child(race)
 		race.setup(ti, ti, {"laps": 3, "autopilot": true, "seed": 3})
+		await _wait(90)
+		_shot("intro%d_a_fly" % ti)
+		await _wait(150)
+		_shot("intro%d_b_rival" % ti)
+		await _wait(int((race.intro.shots.back()[1] + 0.8) * 60.0) - 240)
+		_shot("intro%d_c_you" % ti)
+		while race.intro != null:
+			await process_frame
 		await _wait(100)
 		_shot("track%d_countdown" % ti)
 		await _wait(60 * 9)
@@ -26,6 +49,10 @@ func _initialize() -> void:
 		race.hud.show_center("FINAL LAP!", Color(1, 0.4, 0.3))
 		await _wait(14)
 		_shot("track%d_race_b" % ti)
+		race._set_paused(true)
+		await _wait(30)
+		_shot("track%d_pause" % ti)
+		race._set_paused(false)
 		# Victory ceremony. On the night track, pretend the player won.
 		if ti == 1:
 			race.player.finished = true

@@ -3,7 +3,8 @@ extends RefCounted
 ## Player settings and kart customization, saved to user://settings.cfg.
 ## Static so menus, the race and tests can all read it without an autoload.
 
-const PATH := "user://settings.cfg"
+## Where settings live. Tests point this elsewhere.
+static var path := "user://settings.cfg"
 const DIFFICULTIES := ["Easy", "Normal", "Hard"]
 ## AI pace per difficulty: [min skill, max skill, rubber-band strength]
 const DIFFICULTY_PACE := [[0.86, 0.9, 0.6], [0.95, 1.0, 1.0], [1.0, 1.04, 1.25]]
@@ -57,7 +58,7 @@ static func ensure_loaded() -> void:
 static func load_file() -> void:
 	_loaded = true
 	var cfg := ConfigFile.new()
-	if cfg.load(PATH) != OK:
+	if cfg.load(path) != OK:
 		return
 	master = cfg.get_value("audio", "master", master)
 	music = cfg.get_value("audio", "music", music)
@@ -91,7 +92,7 @@ static func save() -> void:
 	cfg.set_value("kart", "paint", paint)
 	cfg.set_value("kart", "trim", trim)
 	cfg.set_value("kart", "number", number)
-	cfg.save(PATH)
+	cfg.save(path)
 
 
 ## Push audio and display settings to the engine.
