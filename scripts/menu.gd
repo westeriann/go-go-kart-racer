@@ -197,26 +197,25 @@ func _unhandled_input(event: InputEvent) -> void:
 func _title_screen() -> Control:
 	var s := _screen()
 	var col := UI.vbox(0)
-	col.position = Vector2(40, 32)
+	col.position = Vector2(28, 20)
 	col.custom_minimum_size.x = 300
 	s.add_child(col)
-	# Logo lockup: stacked italic wordmark, the last word big and yellow.
-	var top := UI.text("POCKET ROCKET", 36, UI.TEXT, 600)
-	top.label_settings.outline_size = 8
-	col.add_child(top)
-	var big := UI.text("RALLY", 64, UI.ACCENT, 600)
-	big.label_settings.outline_size = 12
-	big.label_settings.shadow_offset = Vector2(4, 4)
-	col.add_child(big)
+	var logo := Logo.new(372.0)
+	logo.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	col.add_child(logo)
 	col.add_child(UI.spacer(2))
-	var cap := UI.text("Eight racers. Two tracks.\nDrift boosts and bottle rockets.", 13, UI.TEXT_2, 500)
-	col.add_child(cap)
-	col.add_child(UI.spacer(20))
+	var tag_row := UI.hbox(0)
+	tag_row.add_child(UI.spacer(0))
+	tag_row.get_child(0).custom_minimum_size.x = 14
+	tag_row.add_child(Tagline.new(346.0))
+	col.add_child(tag_row)
+	col.add_child(UI.spacer(6))
 	var items := [["Race", _open_race], ["Customize kart", _open_customize],
 		["How to play", _open_howto], ["Settings", _open_settings], ["Quit", _quit]]
 	for it: Array in items:
-		var r := UI.Row.new(it[0], 36)
+		var r := UI.Row.new(it[0], 32)
 		r.custom_minimum_size.x = 272
+		r.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		r.pressed.connect(it[1])
 		col.add_child(r)
 		col.add_child(UI.spacer(4))

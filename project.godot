@@ -1,11 +1,11 @@
 ; Engine configuration file.
-; Pocket Rocket Rally: an early-2000s style kart racer.
+; Go Go Kart Racer!: an early-2000s style kart racer.
 
 config_version=5
 
 [application]
 
-config/name="Pocket Rocket Rally"
+config/name="Go Go Kart Racer!"
 config/description="An original kart racer in the style of 2000-2004 console and PC arcade racers."
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")

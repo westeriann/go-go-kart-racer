@@ -1,4 +1,4 @@
-# Pocket Rocket Rally
+# Go Go Kart Racer!
 
 An original 3D kart racer in the style of 2000–2004 console and PC arcade racers, made with
 Godot 4.7 (GDScript, Compatibility renderer). Everything is generated in code: tracks,
@@ -76,7 +76,7 @@ ceremony.
 
 ## Menus, settings and your kart
 
-The title screen has Race, Customize kart, How to play, Settings and Quit. Everything works
+The title screen shows the logo, a rotating tagline (driving tips, racer catchphrases and\njokes, typed out one at a time) and Race, Customize kart, How to play, Settings and Quit. Everything works
 with keyboard, gamepad or mouse: up and down move the cursor, left and right change a value,
 Enter confirms and Esc goes back.
 
@@ -110,4 +110,8 @@ godot --headless --path . --fixed-fps 60 --script res://tests/test_runner.gd
 godot --path . --rendering-driver opengl3 --fixed-fps 60 --script res://tests/capture.gd
 ```
 
-The test runner checks track geometry, item odds, drift and boost, lap counting, saving\nsettings, kart customization and the intro. It checks that every menu screen has something\nselected, fits the 480p screen and returns the cursor when you go back. It also runs a full\n1-lap AI race on each track. `capture.gd` writes screenshots to `shots/`.
+The test runner checks track geometry, item odds, drift and boost, lap counting, saving\nsettings, kart customization and the intro. It checks that every menu screen has something\nselected, fits the 480p screen and returns the cursor when you go back. It also runs a full\n1-lap AI race on each track.
+
+Known issue: with the .NET build of Godot 4.7.2, the headless test runner sometimes crashes
+while shutting down, after it has printed its `Results` line. The game itself exits cleanly.
+Trust the `Results` line when the exit code is -1073741819 (0xC0000005). `capture.gd` writes screenshots to `shots/`.

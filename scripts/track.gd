@@ -327,7 +327,7 @@ func _build_start() -> void:
 	add_child(banner)
 	for face: float in [1.0, -1.0]:
 		var l := Label3D.new()
-		l.text = "POCKET ROCKET RALLY"
+		l.text = "GO GO KART RACER!"
 		l.font = Retro.font()
 		l.font_size = 120
 		l.pixel_size = 0.01

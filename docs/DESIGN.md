@@ -1,4 +1,4 @@
-# Pocket Rocket Rally: design notes
+# Go Go Kart Racer!: design notes
 
 An original 3D kart racer that plays and looks like a 2000–2004 console or PC arcade racer.
 No characters, names, tracks or items are taken from existing games. The research below
