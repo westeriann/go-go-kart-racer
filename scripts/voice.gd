@@ -117,24 +117,24 @@ func _make_bus() -> void:
 	echo.dry = 1.0
 	echo.tap1_active = true
 	echo.tap1_delay_ms = 150.0
-	echo.tap1_level_db = -9.0
+	echo.tap1_level_db = -12.0
 	echo.tap1_pan = -0.25
 	echo.tap2_active = true
 	echo.tap2_delay_ms = 310.0
-	echo.tap2_level_db = -15.0
+	echo.tap2_level_db = -21.0
 	echo.tap2_pan = 0.25
 	echo.feedback_active = false
 	AudioServer.add_bus_effect(i, echo)
 	# The big hall.
 	var hall := AudioEffectReverb.new()
-	hall.room_size = 0.88
-	hall.damping = 0.3
+	hall.room_size = 0.72
+	hall.damping = 0.5
 	hall.spread = 0.9
 	hall.predelay_msec = 45.0
-	hall.predelay_feedback = 0.25
+	hall.predelay_feedback = 0.1
 	hall.hipass = 0.15
 	hall.dry = 0.9
-	hall.wet = 0.42
+	hall.wet = 0.3
 	AudioServer.add_bus_effect(i, hall)
 	AudioServer.add_bus_effect(i, AudioEffectHardLimiter.new())
 

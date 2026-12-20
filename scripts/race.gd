@@ -930,7 +930,7 @@ func _hit(k: Kart, attacker: Kart) -> void:
 		if attacker and attacker != k:
 			attacker.look_at_kart(k, 1.0)
 			attacker.react("taunt", 0.8)
-			if mode == "battle":
+			if mode == "battle" and state == "racing":
 				attacker.score += 1
 				if attacker in humans:
 					attacker.say("+1 POINT", Color(1, 0.85, 0.2))
@@ -1040,8 +1040,12 @@ func _show_results() -> void:
 	results_shown = true
 	var ordered: Array = []
 	if mode == "battle":
+		# Rank by score now: places were last sorted a frame ago.
 		ordered = karts.duplicate()
-		ordered.sort_custom(func(a: Kart, b: Kart) -> bool: return a.place < b.place)
+		ordered.sort_custom(func(a: Kart, b: Kart) -> bool:
+			if a.score != b.score:
+				return a.score > b.score
+			return kart_ri[a] < kart_ri[b])
 	else:
 		ordered = finish_order.duplicate()
 		var rest: Array = []
