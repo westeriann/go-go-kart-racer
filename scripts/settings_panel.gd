@@ -44,6 +44,9 @@ func _init() -> void:
 	_option(right, "Laps", ["1", "2", "3", "4", "5"], Settings.laps - 1, func(i: int) -> void: Settings.laps = i + 1)
 	_option(right, "Rivals", Settings.DIFFICULTIES, Settings.difficulty, func(i: int) -> void: Settings.difficulty = i)
 	_option(right, "Driver chatter", ONOFF, int(Settings.chatter), func(i: int) -> void: Settings.chatter = i == 1)
+	_option(right, "Announcer", Settings.ANNOUNCERS, Settings.announcer, func(i: int) -> void:
+		Settings.announcer = i
+		Voice.say("ready", true))
 	_option(right, "Camera shake", ONOFF, int(Settings.shake), func(i: int) -> void: Settings.shake = i == 1)
 
 	v.add_child(UI.spacer(20))

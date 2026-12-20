@@ -62,6 +62,8 @@ var _ghost_t := 0.0
 var _demo_t := 0.0
 var _demo_cam_t := 0.0
 var _hazard_cd := {}
+## Keeps the announcer's 'target destroyed' from repeating every hit.
+var _voice_cd := 0.0
 
 
 func setup(t_index: int, r_index: int, options := {}) -> void:
@@ -134,8 +136,7 @@ func setup(t_index: int, r_index: int, options := {}) -> void:
 		intro.setup(self)
 		intro.finished.connect(func() -> void:
 			intro = null
-			state = "countdown"
-			timer = 3.0)
+			_begin_countdown())
 
 
 func _add(n: Node) -> void:
@@ -308,14 +309,14 @@ func _physics_process(delta: float) -> void:
 			if intro == null:
 				timer += delta
 				if timer > 1.0:
-					state = "countdown"
-					timer = 3.0
+					_begin_countdown()
 		"countdown":
 			timer -= delta
 			var c := int(ceil(timer))
-			if c != _last_count and c > 0:
+			if c != _last_count and c > 0 and c <= 3:
 				_last_count = c
 				Sfx.play("count")
+				_voice(str(c), true)
 				_center(str(c), Color(1, 0.9, 0.2))
 			for i in humans.size():
 				if Input.is_action_pressed(_act(i, "accelerate")):
@@ -344,6 +345,25 @@ func _act(i: int, action: String) -> String:
 	return "p%d_%s" % [i + 1, action]
 
 
+## GP races open with "Round N", fighting-game style; others with "Ready?". The extra time
+## runs before the 3-2-1, which only shows from 3 down.
+func _begin_countdown() -> void:
+	state = "countdown"
+	if mode == "gp":
+		_voice("round", true)
+		_voice(str(clampi(int(opts.get("gp_race", 1)), 1, 6)))
+		timer = 4.8
+	else:
+		_voice("ready", true)
+		timer = 3.9
+
+
+## The announcer, kept quiet in the attract-mode demo.
+func _voice(line: String, now := false) -> void:
+	if mode != "demo":
+		Voice.say(line, now)
+
+
 func _center(text: String, c: Color) -> void:
 	if split_huds.size() > 0:
 		for sh in split_huds:
@@ -366,6 +386,7 @@ func _start_race() -> void:
 	state = "racing"
 	race_time = 0.0
 	Sfx.play("go")
+	_voice("go", true)
 	_center("GO!", Color(0.3, 1.0, 0.4))
 	for k in karts:
 		k.frozen = false
@@ -380,6 +401,7 @@ func _start_race() -> void:
 			if held <= 1.3 and held >= 0.45:
 				h.apply_boost(1.0, 1.4)
 				h.say("TURBO START!", Color(1, 0.6, 0.1))
+				_voice("go_go_go")
 				Sfx.play("boost")
 			elif held > 2.2:
 				h.stall_time = 0.8
@@ -390,6 +412,7 @@ func _start_race() -> void:
 
 
 func _race_step(delta: float) -> void:
+	_voice_cd -= delta
 	for k in karts:
 		var d = drivers.get(k)
 		if d != null:
@@ -501,11 +524,15 @@ func _on_lap(k: Kart) -> void:
 		if k in humans:
 			Sfx.play("finish")
 			_announce(k, "FINISH!", Color(1, 0.85, 0.2))
+			if mode != "tt":
+				var place := finish_order.size()
+				_voice("you_win" if place == 1 else ("congratulations" if place <= 3 else "you_lose"))
 			# Let the AI bring the player's kart home.
 			drivers[k] = AIDriver.new(k, track, 4242, 0.9)
 	elif k in humans:
 		if k.raw_lap == laps:
 			Sfx.play("final")
+			_voice("final_round")
 			_announce(k, "FINAL LAP!", Color(1, 0.4, 0.3))
 		else:
 			Sfx.play("lap")
@@ -580,6 +607,8 @@ func _check_pickups(k: Kart) -> void:
 				k.item_roll = 1.1
 				if k in humans:
 					Sfx.play("item_get")
+					if k.item in ["rush", "comet"]:
+						_voice("power_up")
 
 
 func use_item(k: Kart) -> void:
@@ -622,6 +651,7 @@ func use_item(k: Kart) -> void:
 			Sfx.play("shoot")
 			if c.target and c.target in humans:
 				c.target.say("COMET INCOMING!", Color(0.5, 0.7, 1.0))
+				_voice("look_out")
 		"trap", "decoy":
 			var t := Trap.new()
 			_add(t)
@@ -912,6 +942,9 @@ func _hit(k: Kart, attacker: Kart) -> void:
 		if attacker in humans and k != attacker:
 			attacker.add_nitro(10.0)
 			attacker.say("HIT!", Color(1, 0.4, 0.2))
+			if _voice_cd <= 0.0 and rng.randf() < 0.4:
+				_voice_cd = 8.0
+				_voice("target_destroyed")
 	elif k in humans:
 		Sfx.play("shield")
 
@@ -977,12 +1010,16 @@ func _load_ghost() -> void:
 func _battle_step(delta: float) -> void:
 	if state != "racing":
 		return
+	var was := battle_left
 	battle_left = maxf(0.0, battle_left - delta)
+	if was > 10.0 and battle_left <= 10.0:
+		_voice("hurry_up")
 	if battle_left <= 10.0 and int(battle_left + delta) != int(battle_left):
 		Sfx.play("count")
 		_center(str(int(ceil(battle_left))), Color(1, 0.5, 0.3))
 	if battle_left <= 0.0:
 		Sfx.play("finish")
+		_voice("time_over", true)
 		_center("TIME!", Color(1, 0.85, 0.2))
 		_show_results()
 
@@ -1081,6 +1118,8 @@ func _tt_results() -> void:
 		best_lap = minf(best_lap, t)
 	var old: Dictionary = SaveData.best.get(key, {})
 	tt_new_record = SaveData.record_time(key, player.finish_time, best_lap, racer_index, _ghost_rec)
+	if tt_new_record:
+		_voice("new_highscore")
 	if hud:
 		hud.show_tt_results(player.lap_times, player.finish_time, float(old.get("time", INF)), tt_new_record)
 	if tt_new_record:

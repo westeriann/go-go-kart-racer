@@ -14,7 +14,7 @@ func _initialize() -> void:
 	SaveData.path = "user://test_memcard.cfg"
 	SaveData.reset()
 	await process_frame
-	for t: String in ["test_track_geometry", "test_mirror_and_hazards", "test_track_features", "test_item_weights", "test_characters",
+	for t: String in ["test_track_geometry", "test_mirror_and_hazards", "test_track_features", "test_announcer", "test_item_weights", "test_characters",
 			"test_drift_boost", "test_lap_logic", "test_settings_file", "test_save_and_unlocks", "test_menu_screens",
 			"test_custom_kart", "test_intro", "test_new_items", "test_split_screen", "test_demo_and_attract",
 			"test_time_trial", "test_battle", "test_grand_prix"]:
@@ -438,6 +438,55 @@ func test_track_features() -> bool:
 	race2._update_surface(k2)
 	check(k2.surface_mult < 0.8, "caramel slows karts down")
 	race2.free()
+	return true
+
+
+func test_announcer() -> bool:
+	for voice in ["male", "female"]:
+		var missing := 0
+		for line: String in Voice.LINES:
+			if not ResourceLoader.exists(Voice.path_for(voice, line)) or load(Voice.path_for(voice, line)) == null:
+				missing += 1
+		check(missing == 0, "every announcer line loads for the %s voice" % voice)
+	var keep := Settings.announcer
+	Settings.announcer = 2
+	check(Voice.voice_name() == "", "announcer can be switched off")
+	Settings.announcer = 1
+	check(Voice.voice_name() == "female", "female announcer can be picked")
+	Settings.announcer = 0
+	Voice.say("ready")
+	await process_frame
+	await process_frame
+	var v := root.get_node_or_null("Voice") as Voice
+	check(v != null, "the announcer adds itself when first used")
+	var i := AudioServer.get_bus_index(Voice.BUS)
+	var kinds := []
+	if i >= 0:
+		for e in AudioServer.get_bus_effect_count(i):
+			kinds.append(AudioServer.get_bus_effect(i, e).get_class())
+	check("AudioEffectPitchShift" in kinds and "AudioEffectDelay" in kinds and "AudioEffectReverb" in kinds, "announcer bus is pitched down with echo and hall reverb")
+	# Settings remember the choice.
+	var old_path := Settings.path
+	Settings.path = "user://test_settings_voice.cfg"
+	Settings.announcer = 1
+	Settings.save()
+	Settings.announcer = 0
+	Settings.load_file()
+	check(Settings.announcer == 1, "announcer choice is saved")
+	Settings.path = old_path
+	# A Grand Prix race opens with "Round N" before the countdown.
+	Settings.announcer = 0
+	if v:
+		v._queue.clear()
+	var race := Race.new()
+	root.add_child(race)
+	race.setup(0, 0, {"mode": "gp", "gp_race": 2, "gp_races": 3, "laps": 1, "autopilot": true, "seed": 1, "skip_intro": true})
+	race._begin_countdown()
+	if v:
+		check(v._queue.slice(0, 2) == ["round", "2"] or (v._queue.size() >= 1 and v._queue[0] == "2"), "Grand Prix races start with Round N")
+	check(race.timer > 4.0, "the countdown waits for Round N to finish")
+	race.free()
+	Settings.announcer = keep
 	return true
 
 

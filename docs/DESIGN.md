@@ -76,4 +76,6 @@ Sources:
   snapping and affine texture mapping are still in the shader but set to 0 in every preset.
   In play testing they made textures crawl as you drove past, which felt wrong rather than
   nostalgic.
-- **Announcer:** not added yet. Candidate voice packs were shortlisted for approval first.
+- **Announcer:** Kenney's Voiceover Pack (CC0), chosen from a shortlist. A fighting-game
+  style chain (pitch down, low boost, compression, slapback echo, hall reverb) gives it the
+  arena boom of that era's announcers. GP races open with "Round N".

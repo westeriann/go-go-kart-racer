@@ -24,6 +24,8 @@ var music_on := true
 var music_style := 0
 var music_vol := 0.55
 var sfx_vol := 1.0
+## Music level while the announcer talks (Voice moves it between 0.4 and 1).
+var duck := 1.0
 
 var _player: AudioStreamPlayer
 var _pb: AudioStreamGeneratorPlayback
@@ -127,7 +129,7 @@ func _next() -> float:
 		i -= 1
 	out *= sfx_vol
 	if music_on:
-		out += _music() * music_vol
+		out += _music() * music_vol * duck
 	return out
 
 

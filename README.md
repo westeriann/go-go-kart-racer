@@ -139,7 +139,7 @@ Enter confirms and Esc goes back.
 - **Customize kart:** pick a paint colour, trim colour and racing number (1 to 99) for your
   kart. The kart on the turntable updates as you change them, and rivals keep their own
   colours and numbers.
-- **Settings:** master, music and effects volume, fullscreen, retro look (Off, Soft or
+- **Settings:** master, music and effects volume, announcer voice (Male, Female or Off), fullscreen, retro look (Off, Soft or
   Crunchy: lower resolution, fewer colours and dithering), laps,
   rival difficulty (Easy, Normal, Hard), driver chatter and camera shake. Changes save as you
   make them, to `user://settings.cfg`.
@@ -157,6 +157,18 @@ caption with the racer's name and number, and a comic speech balloon that types 
 catchphrase. Your racer comes last, then the camera swings down behind your kart for the
 countdown. Press Enter to skip.
 
+## Announcer
+
+A booming fighting-game style announcer calls the race: "Round 2" before each Grand Prix race,
+"Ready?" before other races, the 3-2-1-GO count, "Final round" on the last lap, "You win",
+"Congratulations" or "You lose" at the finish, "Hurry up" and "Time over" in Battle, "New
+high score" for a time-trial record, plus "Power up", "Look out" and "Target destroyed" in
+the action. The music dips while it talks.
+
+The lines are Kenney's [Voiceover Pack](https://kenney.nl/assets/voiceover-pack) (CC0,
+`audio/announcer/`). They run through an effects chain on their own audio bus: pitched down,
+lows boosted, compressed with a little grit, a two-tap slapback echo and a big hall reverb.
+Pick **Male** (default), **Female** or **Off** under Settings > Announcer.
 ## Tests
 
 ```

@@ -11,6 +11,8 @@ const DIFFICULTIES := ["Easy", "Normal", "Hard"]
 ## textures made the road crawl as you drove, so the look comes from resolution,
 ## colour depth, dither and tiny textures instead.
 const RETRO_LOOKS := ["Off", "Soft", "Crunchy"]
+## Race announcer voice (Kenney Voiceover Pack through a fighting-game style reverb chain).
+const ANNOUNCERS := ["Male", "Female", "Off"]
 const RETRO_SHADER := [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]
 ## AI pace per difficulty: [min skill, max skill, rubber-band strength]
 const DIFFICULTY_PACE := [[0.86, 0.9, 0.6], [0.95, 1.0, 1.0], [1.0, 1.04, 1.25]]
@@ -47,6 +49,7 @@ static var effects := 90
 static var laps := 3
 static var difficulty := 1
 static var chatter := true
+static var announcer := 0
 static var shake := true
 static var fullscreen := false
 static var classic_480p := true
@@ -75,6 +78,7 @@ static func load_file() -> void:
 	laps = clampi(cfg.get_value("race", "laps", laps), 1, 5)
 	difficulty = clampi(cfg.get_value("race", "difficulty", difficulty), 0, 2)
 	chatter = cfg.get_value("race", "chatter", chatter)
+	announcer = clampi(cfg.get_value("audio", "announcer", announcer), 0, ANNOUNCERS.size() - 1)
 	shake = cfg.get_value("race", "shake", shake)
 	fullscreen = cfg.get_value("display", "fullscreen", fullscreen)
 	classic_480p = cfg.get_value("display", "classic_480p", classic_480p)
@@ -94,6 +98,7 @@ static func save() -> void:
 	cfg.set_value("race", "laps", laps)
 	cfg.set_value("race", "difficulty", difficulty)
 	cfg.set_value("race", "chatter", chatter)
+	cfg.set_value("audio", "announcer", announcer)
 	cfg.set_value("race", "shake", shake)
 	cfg.set_value("display", "fullscreen", fullscreen)
 	cfg.set_value("display", "classic_480p", classic_480p)
