@@ -3,8 +3,11 @@ extends Control
 ## "Go Go Kart Racer!" wordmark in the style of an early-2000s anime title logo:
 ## bouncing, tilted letters with a thick white outer outline and navy inner outline,
 ## two-tone fills with a gloss stripe, the "!" on a starburst, speed lines behind,
-## and a katakana subtitle strip. Drawn in layers: outlines behind, then the letter fills,
-## which a small shader shades (darker lower half, white gloss stripe) per letter.
+## and a katakana subtitle strip. Drawn in layers: speed lines, starburst, the drop
+## shadow and one merged white silhouette (every letter's traced outline) at the back,
+## then each letter's navy inner outline and shaded fill from left to right. Letters may
+## overlap a touch, but white shows all the way round each one and no letter's white can
+## cover another letter. A small shader shades the fills (darker lower half, gloss stripe).
 
 const RED_TOP := Color("ff4a32")
 const RED_BOT := Color("c8141e")
@@ -12,13 +15,16 @@ const YEL_TOP := Color("ffe94a")
 const YEL_BOT := Color("ff9f1a")
 const NAVY := Color("0a1240")
 const SUBTITLE := "ゴーゴー・カートレーサー"
+const OUTER := 0.17        # white outline, per side, as a share of the letter size
+const INNER := 0.055       # navy inner outline
+const GAP := 0.095         # extra room between letters so outlines overlap only a little
 
 var max_w := 360.0
 var glyphs: Array = []     # {ch, size, c (centre), rot, w, top, bot}
 var burst := Vector2.ZERO
 var burst_r := 0.0
 var strip := Rect2()
-var _fill: Control
+
 var _jp_font: Font
 
 
@@ -35,9 +41,12 @@ func _init(width := 360.0) -> void:
 		_layout(1.2 * max_w / natural)
 	var back := Layer.new(self, 0)
 	add_child(back)
-	_fill = Layer.new(self, 1)
-	_fill.material = _fill_material()
-	add_child(_fill)
+	var mat := _fill_material()
+	for i in glyphs.size():
+		add_child(Layer.new(self, 2, i))
+		var fill := Layer.new(self, 1, i)
+		fill.material = mat
+		add_child(fill)
 	var front := Layer.new(self, 3)
 	add_child(front)
 
@@ -98,7 +107,7 @@ func _layout(k: float) -> void:
 	var y1 := 34.0 * k
 	var i := 0
 	for ch in "GO GO":
-		var w := s1 * 0.34 if ch == " " else _adv(ch, s1) + 1.0 * k
+		var w := s1 * 0.34 if ch == " " else _adv(ch, s1) + s1 * GAP
 		if ch != " ":
 			glyphs.append({"ch": ch, "size": s1, "c": Vector2(x + w * 0.5, y1 + (-4.0 if i % 2 == 0 else 3.0) * k),
 				"rot": -0.13 if i % 2 == 0 else 0.07, "w": w, "top": RED_TOP, "bot": RED_BOT})
@@ -110,14 +119,15 @@ func _layout(k: float) -> void:
 	var y2 := 88.0 * k
 	i = 0
 	for ch in "KART RACER":
-		var w := s2 * 0.3 if ch == " " else _adv(ch, s2) + 1.0 * k
+		var w := s2 * 0.3 if ch == " " else _adv(ch, s2) + s2 * GAP
 		if ch != " ":
 			glyphs.append({"ch": ch, "size": s2, "c": Vector2(x + w * 0.5, y2 - i * 1.6 * k + (2.0 if i % 2 == 0 else -2.0) * k),
 				"rot": -0.05 + (0.04 if i % 3 == 0 else -0.02), "w": w, "top": YEL_TOP, "bot": YEL_BOT})
 			i += 1
 		x += w
 	var bang_w := _adv("!", s3)
-	var bang_c := Vector2(x + bang_w * 0.5 + 4.0 * k, y2 - 22.0 * k)
+	# The "!" leans right, so its foot swings toward the R: give it a clear gap.
+	var bang_c := Vector2(x + bang_w * 0.5 + s3 * 0.12, y2 - 22.0 * k)
 	glyphs.append({"ch": "!", "size": s3, "c": bang_c, "rot": 0.2, "w": bang_w, "top": YEL_TOP, "bot": YEL_BOT})
 	burst = bang_c + Vector2(2, 2) * k
 	burst_r = 40.0 * k
@@ -131,7 +141,9 @@ func _layout(k: float) -> void:
 
 func _glyph_origin(g: Dictionary) -> Vector2:
 	# Local draw position so the capitals sit centred on the glyph's centre point.
-	return Vector2(-g["w"] * 0.5 - 1.0, g["size"] * 0.36)
+	# The advance includes the extra GAP on the right, so centre on the letter itself.
+	var gap: float = 0.0 if g["ch"] == "!" else g["size"] * GAP
+	return Vector2(-(g["w"] - gap) * 0.5, g["size"] * 0.36)
 
 
 func _each(ci: CanvasItem, fn: Callable) -> void:
@@ -178,33 +190,43 @@ func draw_back(ci: CanvasItem) -> void:
 	var fs := int(13 * k)
 	ci.draw_string(_jp_font, Vector2(strip.position.x + s + 6.0 * k, strip.position.y + strip.size.y * 0.5 + _jp_font.get_ascent(fs) * 0.42),
 		SUBTITLE, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, UI.TEXT)
-	# Letters: navy drop shadow, thick white outer outline, navy inner outline.
+	# The navy drop shadow, then the merged white silhouette, behind all the letters.
 	var f := _font()
-	# Outlines are stamped: the glyph drawn in a ring of offsets, the way old title
-	# screens did it. Rounder and chunkier than a font outline at these sizes.
 	_each(ci, func(g: Dictionary) -> void:
-		var sz := int(g["size"])
+		var o := _glyph_origin(g) + Vector2(3, 4) * k
+		_trace(ci, f, g, o, OUTER, NAVY)
+		ci.draw_string(f, o, g["ch"], HORIZONTAL_ALIGNMENT_LEFT, -1, int(g["size"]), NAVY))
+	_each(ci, func(g: Dictionary) -> void:
 		var o := _glyph_origin(g)
-		var outer: float = g["size"] * 0.13
-		var inner: float = g["size"] * 0.055
-		_stamp(ci, f, g["ch"], o + Vector2(3, 4) * k, sz, outer, NAVY)
-		_stamp(ci, f, g["ch"], o, sz, outer, UI.TEXT)
-		_stamp(ci, f, g["ch"], o, sz, inner, NAVY))
+		_trace(ci, f, g, o, OUTER, UI.TEXT)
+		ci.draw_string(f, o, g["ch"], HORIZONTAL_ALIGNMENT_LEFT, -1, int(g["size"]), UI.TEXT))
 
 
-static func _stamp(ci: CanvasItem, f: Font, ch: String, at: Vector2, sz: int, r: float, col: Color) -> void:
-	for ring: float in [r, r * 0.5]:
-		for i in 16:
-			var a := TAU * i / 16.0
-			ci.draw_string(f, at + Vector2(cos(a), sin(a)) * ring, ch, HORIZONTAL_ALIGNMENT_LEFT, -1, sz, col)
+## A traced outline around the glyph, `share` of the letter size thick on each side.
+## (A font outline size of N draws about N/4 pixels per side.)
+static func _trace(ci: CanvasItem, f: Font, g: Dictionary, at: Vector2, share: float, col: Color) -> void:
+	var sz := int(g["size"])
+	var osz := maxi(2, int(roundf(sz * share * 4.0)))
+	ci.draw_string_outline(f, at, g["ch"], HORIZONTAL_ALIGNMENT_LEFT, -1, sz, osz, col)
 
 
-## Layer 1: the letter fills; the fill shader turns the coded colour into the shading.
-func draw_fill(ci: CanvasItem) -> void:
-	var f := _font()
-	_each(ci, func(g: Dictionary) -> void:
-		var code := Color(float(g["size"]) / 128.0, 1.0 if g["top"] == YEL_TOP else 0.0, 0.0, 1.0)
-		ci.draw_string(f, _glyph_origin(g), g["ch"], HORIZONTAL_ALIGNMENT_LEFT, -1, int(g["size"]), code))
+func _at(ci: CanvasItem, i: int) -> Dictionary:
+	var g: Dictionary = glyphs[i]
+	ci.draw_set_transform(g["c"], g["rot"])
+	return g
+
+
+## Layer 2 (one per letter): the navy inner outline, over the white silhouette.
+func draw_outline(ci: CanvasItem, i: int) -> void:
+	var g := _at(ci, i)
+	_trace(ci, _font(), g, _glyph_origin(g), INNER, NAVY)
+
+
+## Layer 1 (one per letter): the fill; the fill shader turns the coded colour into the shading.
+func draw_fill(ci: CanvasItem, i: int) -> void:
+	var g := _at(ci, i)
+	var code := Color(float(g["size"]) / 128.0, 1.0 if g["top"] == YEL_TOP else 0.0, 0.0, 1.0)
+	ci.draw_string(_font(), _glyph_origin(g), g["ch"], HORIZONTAL_ALIGNMENT_LEFT, -1, int(g["size"]), code)
 
 
 ## Layer 3: small sparkles on the corners, the anime-logo finishing touch.
@@ -226,15 +248,18 @@ func draw_front(ci: CanvasItem) -> void:
 class Layer extends Control:
 	var logo: Logo
 	var kind := 0
+	var idx := 0
 
-	func _init(l: Logo, k: int) -> void:
+	func _init(l: Logo, k: int, i := 0) -> void:
 		logo = l
 		kind = k
+		idx = i
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 		size = l.size
 
 	func _draw() -> void:
 		match kind:
 			0: logo.draw_back(self)
-			1: logo.draw_fill(self)
+			1: logo.draw_fill(self, idx)
+			2: logo.draw_outline(self, idx)
 			3: logo.draw_front(self)
