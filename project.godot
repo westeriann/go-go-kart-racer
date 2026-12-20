@@ -22,6 +22,17 @@ window/size/window_width_override=1708
 window/size/window_height_override=960
 window/stretch/mode="viewport"
 
+[shader_globals]
+
+psx_snap={
+"type": "float",
+"value": 0.0
+}
+psx_affine={
+"type": "float",
+"value": 0.0
+}
+
 [physics]
 
 common/physics_ticks_per_second=60

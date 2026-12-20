@@ -51,6 +51,16 @@ var spin_time := 0.0
 var stall_time := 0.0
 var shield_time := 0.0
 var rush_time := 0.0
+## Shrink Zap: tiny and slow while > 0. Ink Splat: blots for players, wobbly steering for AI.
+var shrink_time := 0.0
+var ink_time := 0.0
+## On an ice patch: velocity lags behind where the kart points.
+var on_ice := false
+var _ice_h := Vector3.ZERO
+## Sideways push from conveyor belts, in m/s along right().
+var push := 0.0
+## Battle points.
+var score := 0
 var airtime := 0.0
 var trick_time := -1.0
 var trick_done := false
@@ -252,7 +262,7 @@ func _physics_process(delta: float) -> void:
 	yaw -= rate * delta
 
 	# --- Speed ---
-	var top := max_speed * surface_mult * rubber
+	var top := max_speed * surface_mult * rubber * (0.72 if shrink_time > 0.0 else 1.0)
 	if boost_time > 0.0:
 		top = maxf(top, max_speed * boost_mult * (1.0 if surface_mult >= 1.0 else 0.85))
 	if spin_time > 0.0 or stall_time > 0.0:
@@ -276,7 +286,13 @@ func _physics_process(delta: float) -> void:
 
 	# --- Move ---
 	var slide := rgt * (-drift_dir * 1.8) if drifting else Vector3.ZERO
+	slide += rgt * push
 	var h := fwd * speed + slide
+	if on_ice and grounded:
+		_ice_h = _ice_h.lerp(h, minf(1.0, 1.6 * delta))
+		h = _ice_h
+	else:
+		_ice_h = h
 	if grounded:
 		var n := get_floor_normal()
 		var hv := h - n * h.dot(n)
@@ -326,6 +342,8 @@ func _tick_timers(delta: float) -> void:
 	stall_time = maxf(0.0, stall_time - delta)
 	shield_time = maxf(0.0, shield_time - delta)
 	rush_time = maxf(0.0, rush_time - delta)
+	shrink_time = maxf(0.0, shrink_time - delta)
+	ink_time = maxf(0.0, ink_time - delta)
 	pad_cooldown = maxf(0.0, pad_cooldown - delta)
 	wall_hit = maxf(0.0, wall_hit - delta * 3.0)
 	_speak_cd = maxf(0.0, _speak_cd - delta)
@@ -561,10 +579,7 @@ func _particles(c: Color, pos: Vector3, dir: Vector3, vel: float, life: float, a
 	p.scale_amount_max = 1.2
 	var q := QuadMesh.new()
 	q.size = Vector2(0.18, 0.18)
-	var m := Retro.glow(Color.WHITE, 3.0)
-	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	m.vertex_color_use_as_albedo = true
-	q.material = m
+	q.material = Retro.particle(Color.WHITE, 3.0)
 	p.mesh = q
 	p.color = c
 	p.position = pos
@@ -597,7 +612,8 @@ func _update_visual(delta: float) -> void:
 	var b := Basis(tilt) * Basis(Vector3.UP, _vis_yaw + _vis_spin)
 	# Body roll in turns: a cheap but effective trick.
 	b = b * Basis(Vector3.FORWARD, -in_steer * 0.06 * clampf(speed / max_speed, 0.0, 1.0))
-	visual.transform = Transform3D(b, Vector3(0, _hop, 0))
+	var sz := 0.55 if shrink_time > 0.0 else 1.0
+	visual.transform = Transform3D(b.scaled(Vector3.ONE * lerpf(visual.basis.get_scale().x, sz, 1.0 - exp(-10.0 * delta))), Vector3(0, _hop, 0))
 	# Wheels
 	_wheel_rot -= speed * delta / 0.4
 	for w in wheels:

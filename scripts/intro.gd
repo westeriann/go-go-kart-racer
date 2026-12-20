@@ -46,8 +46,8 @@ func setup(r: Race) -> void:
 	total = at + YOU + LAND
 	if hud:
 		hud.begin_intro()
-		var td: Dictionary = GameData.TRACKS[race.track_index]
-		var where := "Beach, daytime" if td["theme"] == "beach" else "Canyon, night"
+		var td: Dictionary = race.td
+		var where := String(td.get("caption", ""))
 		hud.intro_title(td["name"], "%d %s  ·  %s" % [race.laps, "lap" if race.laps == 1 else "laps", where])
 	_update_camera(0.0)
 

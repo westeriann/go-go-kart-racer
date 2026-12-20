@@ -56,3 +56,24 @@ Sources:
 | Too-early stall | holding for more than 2.2 s before GO |
 | Rubber band | ±0.09 % of top speed per metre behind or ahead, clamped to 0.88–1.12 |
 | Item weights at 1st → last | Soda 3 → 3, Rocket 1 → 4, Trap 4 → 1, Shield 2.5 → 1, Rush 0 → 3.5 |
+
+## Expansion: modes, tracks and the PS1/PS2 look
+
+- **Modes from the era:** Grand Prix cups with points and trophies (every kart racer of
+  2000–2004), Time Trial with a ghost of your best run, an item Battle arena, 2-player split
+  screen, and an attract-mode demo on the title screen.
+- **Unlocks and the memory card:** winning cups unlocks hidden racers, paints, the All-Star
+  Cup and mirror mode. Saving shows an old memory card screen.
+- **Tracks with their own identity:** each track gets one landmark you can see from far away
+  (lighthouse, moon, ice palace, cake, blimp, ferris wheel), a set piece you drive through
+  (pier, rope bridge, mushroom cave, ice tunnel, wafer bridge, neon tunnel, haunted house),
+  its own road surface, and something that changes how you drive (sand, ice, gumdrop
+  bumpers, caramel, boost arches, mud, conveyor belts, snowballs, a train, ghosts). The set
+  pieces are listed per track in `GameData.TRACKS[...]["features"]` and built by
+  `TrackFeatures`.
+- **The PS1/PS2 look:** per-vertex lighting, tiny nearest-filtered textures with mipmaps,
+  low internal resolution, 15-bit-style colour with ordered dithering, and fog. Vertex
+  snapping and affine texture mapping are still in the shader but set to 0 in every preset.
+  In play testing they made textures crawl as you drove past, which felt wrong rather than
+  nostalgic.
+- **Announcer:** not added yet. Candidate voice packs were shortlisted for approval first.

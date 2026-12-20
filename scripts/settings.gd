@@ -6,6 +6,12 @@ extends RefCounted
 ## Where settings live. Tests point this elsewhere.
 static var path := "user://settings.cfg"
 const DIFFICULTIES := ["Easy", "Normal", "Hard"]
+## Retro look: Off, Soft (480p, light dither) or Crunchy (288p pixels, 15-bit colour).
+## [vertex snap, affine amount] for each. Both stay at 0: wobbling vertices and swimming
+## textures made the road crawl as you drove, so the look comes from resolution,
+## colour depth, dither and tiny textures instead.
+const RETRO_LOOKS := ["Off", "Soft", "Crunchy"]
+const RETRO_SHADER := [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]
 ## AI pace per difficulty: [min skill, max skill, rubber-band strength]
 const DIFFICULTY_PACE := [[0.86, 0.9, 0.6], [0.95, 1.0, 1.0], [1.0, 1.04, 1.25]]
 
@@ -22,6 +28,8 @@ const PAINTS := [
 	["Bubblegum", Color(1.0, 0.45, 0.72)],
 	["Chrome", Color(0.78, 0.8, 0.84)],
 	["Midnight", Color(0.12, 0.13, 0.2)],
+	["Gold leaf", Color(1.0, 0.76, 0.18), "paint_gold"],
+	["Prism", Color(0.75, 0.45, 1.0), "paint_prism"],
 ]
 const TRIMS := [
 	["Factory", Color(0, 0, 0, 0)],
@@ -42,6 +50,7 @@ static var chatter := true
 static var shake := true
 static var fullscreen := false
 static var classic_480p := true
+static var retro_look := 2
 static var racer := 0
 static var track := 0
 static var paint := 0
@@ -69,6 +78,7 @@ static func load_file() -> void:
 	shake = cfg.get_value("race", "shake", shake)
 	fullscreen = cfg.get_value("display", "fullscreen", fullscreen)
 	classic_480p = cfg.get_value("display", "classic_480p", classic_480p)
+	retro_look = clampi(cfg.get_value("display", "retro_look", retro_look), 0, RETRO_LOOKS.size() - 1)
 	racer = clampi(cfg.get_value("kart", "racer", racer), 0, GameData.RACERS.size() - 1)
 	track = clampi(cfg.get_value("kart", "track", track), 0, GameData.TRACKS.size() - 1)
 	paint = clampi(cfg.get_value("kart", "paint", paint), 0, PAINTS.size() - 1)
@@ -87,6 +97,7 @@ static func save() -> void:
 	cfg.set_value("race", "shake", shake)
 	cfg.set_value("display", "fullscreen", fullscreen)
 	cfg.set_value("display", "classic_480p", classic_480p)
+	cfg.set_value("display", "retro_look", retro_look)
 	cfg.set_value("kart", "racer", racer)
 	cfg.set_value("kart", "track", track)
 	cfg.set_value("kart", "paint", paint)
@@ -100,6 +111,8 @@ static func apply() -> void:
 	Sfx.set_value("master", master / 100.0)
 	Sfx.set_value("music_vol", 0.55 * music / 100.0)
 	Sfx.set_value("sfx_vol", effects / 100.0)
+	RenderingServer.global_shader_parameter_set("psx_snap", RETRO_SHADER[retro_look][0])
+	RenderingServer.global_shader_parameter_set("psx_affine", RETRO_SHADER[retro_look][1])
 	if DisplayServer.get_name() == "headless":
 		return
 	var want := DisplayServer.WINDOW_MODE_FULLSCREEN if fullscreen else DisplayServer.WINDOW_MODE_WINDOWED

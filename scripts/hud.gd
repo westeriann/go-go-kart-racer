@@ -41,6 +41,10 @@ var _last_popup_t := 0
 var _speech_t := 0.0
 var _center_word: WackyText
 var _popup_words: Array[WackyText] = []
+var lap_title: Label
+var time_title: Label
+var ink: InkBlots
+var split := false
 
 
 # ---------------------------------------------------------------- widgets
@@ -79,6 +83,28 @@ class ItemIcon extends Control:
 				draw_circle(m, 14.0, Color(c, 0.25))
 				draw_arc(m, 14.0, 0.0, TAU, 32, c, 2.5, true)
 				draw_arc(m, 9.0, -2.4, -1.2, 12, Color(1, 1, 1, 0.7), 2.0, true)
+			"comet":
+				draw_colored_polygon(PackedVector2Array([m + Vector2(-16, 10), m + Vector2(2, -6), m + Vector2(6, 2)]), Color(c, 0.5))
+				draw_circle(m + Vector2(4, -4), 10.0, c)
+				for i in 3:
+					var a := TAU * i / 3.0 - PI / 2
+					draw_colored_polygon(PackedVector2Array([m + Vector2(4, -4) + Vector2(cos(a - 0.4), sin(a - 0.4)) * 9.0,
+						m + Vector2(4, -4) + Vector2(cos(a), sin(a)) * 16.0, m + Vector2(4, -4) + Vector2(cos(a + 0.4), sin(a + 0.4)) * 9.0]), UI.TEXT)
+				draw_circle(m + Vector2(1, -7), 3.0, Color(1, 1, 1, 0.8))
+			"decoy":
+				draw_rect(Rect2(m + Vector2(-13, -13), Vector2(26, 26)), c)
+				draw_rect(Rect2(m + Vector2(-13, -13), Vector2(26, 26)), UI.OUTLINE, false, 2.0)
+				draw_string(ThemeDB.fallback_font, m + Vector2(-6, 7), "?", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, UI.OUTLINE)
+			"shrink":
+				draw_circle(m + Vector2(-6, 4), 9.0, c)
+				draw_circle(m + Vector2(9, 8), 4.5, c.lightened(0.3))
+				draw_colored_polygon(PackedVector2Array([m + Vector2(2, -16), m + Vector2(-3, -4), m + Vector2(3, -5), m + Vector2(-2, 6), m + Vector2(9, -8), m + Vector2(3, -7)]), Color(1, 0.95, 0.4))
+			"ink":
+				draw_circle(m, 11.0, Color(0.12, 0.1, 0.18))
+				for i in 6:
+					var a := TAU * i / 6.0 + 0.3
+					draw_circle(m + Vector2(cos(a), sin(a)) * 13.0, 3.5 + (i % 2) * 1.5, Color(0.12, 0.1, 0.18))
+				draw_circle(m + Vector2(-4, -4), 3.0, Color(1, 1, 1, 0.35))
 
 
 class Minimap extends Control:
@@ -144,9 +170,16 @@ func _ready() -> void:
 	root.add_child(minimap)
 	minimap.setup(race)
 	_widgets.append(minimap)
+	ink = InkBlots.new()
+	ink.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	ink.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(ink)
 	popup_layer = Control.new()
 	popup_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(popup_layer)
+	if race and race.mode == "battle":
+		lap_title.text = "HITS"
+		time_title.text = "LEFT"
 
 
 func _hud_card() -> PanelContainer:
@@ -162,12 +195,14 @@ func _build_lap_card() -> void:
 	var h := UI.hbox(20)
 	c.add_child(h)
 	var a := UI.vbox(0)
-	a.add_child(UI.text("LAP", 12, UI.ACCENT, 600))
+	lap_title = UI.text("LAP", 12, UI.ACCENT, 600)
+	a.add_child(lap_title)
 	lap_label = UI.text("1/3", 26, UI.TEXT, 600)
 	a.add_child(lap_label)
 	h.add_child(a)
 	var b := UI.vbox(0)
-	b.add_child(UI.text("TIME", 12, UI.ACCENT, 600))
+	time_title = UI.text("TIME", 12, UI.ACCENT, 600)
+	b.add_child(time_title)
 	time_label = UI.text("0:00.00", 22, UI.TEXT, 600)
 	time_label.custom_minimum_size.x = 118
 	b.add_child(time_label)
@@ -352,8 +387,14 @@ func _process(delta: float) -> void:
 		_speech_t -= delta
 		if _speech_t <= 0.0:
 			speech_balloon.hide_now()
-	lap_label.text = "%d/%d" % [clampi(p.raw_lap, 1, race.laps), race.laps]
-	time_label.text = fmt_time(race.race_time)
+	if race.mode == "battle":
+		lap_label.text = str(p.score)
+		time_label.text = fmt_time(race.battle_left)
+	else:
+		lap_label.text = "%d/%d" % [clampi(p.raw_lap, 1, race.laps), race.laps]
+		time_label.text = fmt_time(race.race_time)
+	if not split:
+		ink.strength = clampf(p.ink_time / 1.2, 0.0, 1.0)
 	if p.place != _last_place:
 		_last_place = p.place
 		place_label.text = str(p.place)
@@ -460,9 +501,15 @@ func popup(text: String, c: Color) -> void:
 
 # ---------------------------------------------------------------- intro cutscene cards
 
+## Split-screen: the shared HUD keeps only pause and results; SplitHud does the rest.
+func set_split(on: bool) -> void:
+	split = on
+	_hide_widgets(on)
+
+
 func _hide_widgets(hide: bool) -> void:
 	for w in _widgets:
-		w.visible = not hide
+		w.visible = not hide and not split
 	if hide:
 		speech_balloon.hide_now()
 
@@ -567,7 +614,7 @@ func _show_pause_card(focus_settings := false) -> void:
 	pause_layer.add_child(card)
 	var v := UI.vbox(4)
 	card.add_child(v)
-	var td: Dictionary = GameData.TRACKS[race.track_index]
+	var td: Dictionary = race.td
 	v.add_child(UI.header("Paused", "%s  ·  lap %d of %d" % [td["name"], clampi(race.player.raw_lap, 1, race.laps), race.laps]))
 	v.add_child(UI.spacer(12))
 	var resume := UI.Row.new("Resume", 40)
@@ -609,6 +656,7 @@ func enter_podium() -> void:
 
 
 ## Results board for the right side of the podium shot: gaps to the winner, your row raised.
+## Battles list hits; cup races list points and the running total.
 func show_results(rows: Array) -> void:
 	const W := 300.0
 	var card := UI.card(20)
@@ -618,11 +666,21 @@ func show_results(rows: Array) -> void:
 	results = card
 	var v := UI.vbox(0)
 	card.add_child(v)
-	var td: Dictionary = GameData.TRACKS[race.track_index]
-	v.add_child(UI.header("Results", "%s  ·  %d %s" % [td["name"], race.laps, "lap" if race.laps == 1 else "laps"]))
+	var td: Dictionary = race.td
+	var gp := race.mode == "gp"
+	var final: bool = gp and bool(race.opts.get("gp_final", false))
+	var title := "Results"
+	var sub := "%s  ·  %d %s" % [td["name"], race.laps, "lap" if race.laps == 1 else "laps"]
+	if race.mode == "battle":
+		sub = "%s  ·  2 minutes" % td["name"]
+	elif gp:
+		title = "Final standings" if final else "Standings"
+		sub = "%s  ·  race %d of %d" % [race.opts.get("cup_name", ""), int(race.opts.get("gp_race", 1)), int(race.opts.get("gp_races", 1))]
+	v.add_child(UI.header(title, sub))
 	v.add_child(UI.spacer(12))
 	var lead: float = rows[0]["time"] if rows.size() > 0 else 0.0
-	for r: Dictionary in rows:
+	for i in rows.size():
+		var r: Dictionary = rows[i]
 		var row := PanelContainer.new()
 		var you: bool = r["player"]
 		var sb := UI.box(UI.ACCENT if you else Color(0, 0, 0, 0), 3, UI.OUTLINE if you else Color(0, 0, 0, 0), 2 if you else 0)
@@ -634,8 +692,8 @@ func show_results(rows: Array) -> void:
 		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var h := UI.hbox(10)
 		row.add_child(h)
-		var ink := UI.ON_ACCENT if you else UI.TEXT
-		var pl := UI.text(str(r["place"]), 15, UI.ACCENT if not you else ink, 600, not you)
+		var ink_c := UI.ON_ACCENT if you else UI.TEXT
+		var pl := UI.text(str(i + 1 if gp else r["place"]), 15, UI.ACCENT if not you else ink_c, 600, not you)
 		pl.label_settings.outline_size = 0 if you else pl.label_settings.outline_size
 		pl.custom_minimum_size.x = 18
 		pl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -647,36 +705,141 @@ func show_results(rows: Array) -> void:
 		dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		h.add_child(dot)
-		var nm := UI.text(r["short"], 14, ink, 500, not you)
+		var nm := UI.text(r["short"], 14, ink_c, 500, not you)
 		nm.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		h.add_child(nm)
 		if you:
-			var tag := UI.text("YOU", 11, ink, 500, false)
+			var tag := UI.text("YOU" if race.humans.size() < 2 else "P%d" % (race.humans.find(_kart_for(r)) + 1), 11, ink_c, 500, false)
 			tag.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			h.add_child(tag)
 		var fill := Control.new()
 		fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		h.add_child(fill)
-		var t: float = r["time"]
-		var tm := UI.text(fmt_time(t) if r["place"] == 1 else "+%.2f" % (t - lead), 14, ink, 500, not you)
+		var figure := ""
+		if r.has("score"):
+			figure = "%d %s" % [r["score"], "hit" if int(r["score"]) == 1 else "hits"]
+		elif r.has("points"):
+			var gained := UI.text("+%d" % r["points"], 12, ink_c if you else UI.TEXT_2, 500, false)
+			gained.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			h.add_child(gained)
+			figure = "%d pts" % r["total"]
+		else:
+			var t: float = r["time"]
+			figure = fmt_time(t) if r["place"] == 1 else "+%.2f" % (t - lead)
+		var tm := UI.text(figure, 14, ink_c, 500, not you)
+		tm.custom_minimum_size.x = 56 if r.has("points") else 0
+		tm.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		tm.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		h.add_child(tm)
 		v.add_child(row)
 	v.add_child(UI.spacer(16))
-	var again := UI.Row.new("Race again", 40)
+	var first: UI.Row
+	if gp:
+		first = UI.Row.new("See trophy" if final else "Next race", 40)
+		first.primary = true
+		first.pressed.connect(func() -> void: action.emit("continue"))
+		v.add_child(first)
+		v.add_child(UI.spacer(4))
+		var quit := UI.Row.new("Quit cup", 36)
+		quit.pressed.connect(func() -> void: action.emit("menu"))
+		v.add_child(quit)
+	else:
+		first = UI.Row.new("Race again" if race.mode != "battle" else "Battle again", 40)
+		first.primary = true
+		first.pressed.connect(func() -> void: action.emit("restart"))
+		v.add_child(first)
+		v.add_child(UI.spacer(4))
+		var pair := UI.hbox(4)
+		v.add_child(pair)
+		if race.mode == "race":
+			var nxt := UI.Row.new("Next track", 36)
+			nxt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			nxt.pressed.connect(func() -> void: action.emit("next"))
+			pair.add_child(nxt)
+		var menu := UI.Row.new("Main menu", 36)
+		menu.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		menu.pressed.connect(func() -> void: action.emit("menu"))
+		pair.add_child(menu)
+	UI.enter(card)
+	UI.focus.call_deferred(first)
+
+
+func _kart_for(r: Dictionary) -> Kart:
+	for k in race.karts:
+		if int(race.kart_ri[k]) == int(r["ri"]):
+			return k
+	return null
+
+
+## Time trial board: each lap, the total and how it compares with the record.
+func show_tt_results(lap_times: Array, total: float, old_best: float, record: bool) -> void:
+	_hide_widgets(true)
+	const W := 300.0
+	var card := UI.card(20)
+	card.custom_minimum_size.x = W
+	card.position = Vector2(427 - W * 0.5 - 20, 60)
+	root.add_child(card)
+	results = card
+	var v := UI.vbox(0)
+	card.add_child(v)
+	var td: Dictionary = race.td
+	v.add_child(UI.header("Time trial", "%s%s" % [td["name"], "  ·  mirror" if race.mirror else ""]))
+	v.add_child(UI.spacer(12))
+	var best_lap := INF
+	for t: float in lap_times:
+		best_lap = minf(best_lap, t)
+	for i in lap_times.size():
+		var h := UI.hbox(10)
+		h.add_child(UI.text("Lap %d" % (i + 1), 14, UI.TEXT_2, 500, false))
+		var fill := Control.new()
+		fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		h.add_child(fill)
+		var t: float = lap_times[i]
+		h.add_child(UI.text(fmt_time(t), 14, UI.ACCENT if t == best_lap else UI.TEXT, 500, false))
+		v.add_child(h)
+	v.add_child(UI.spacer(8))
+	var tot := UI.hbox(10)
+	tot.add_child(UI.text("TOTAL", 16, UI.ACCENT, 600))
+	var f2 := Control.new()
+	f2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tot.add_child(f2)
+	tot.add_child(UI.text(fmt_time(total), 22, UI.TEXT, 600))
+	v.add_child(tot)
+	var note := "First run on this track" if old_best == INF else ("%.2f faster than your record" % (old_best - total) if record else "+%.2f behind your record" % (total - old_best))
+	v.add_child(UI.text(note, 12, UI.TEXT_2, 500, false))
+	v.add_child(UI.spacer(16))
+	var again := UI.Row.new("Race the ghost", 40)
 	again.primary = true
 	again.pressed.connect(func() -> void: action.emit("restart"))
 	v.add_child(again)
 	v.add_child(UI.spacer(4))
-	var pair := UI.hbox(4)
-	v.add_child(pair)
-	var nxt := UI.Row.new("Next track", 36)
-	nxt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	nxt.pressed.connect(func() -> void: action.emit("next"))
-	pair.add_child(nxt)
 	var menu := UI.Row.new("Main menu", 36)
-	menu.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	menu.pressed.connect(func() -> void: action.emit("menu"))
-	pair.add_child(menu)
+	v.add_child(menu)
 	UI.enter(card)
 	UI.focus.call_deferred(again)
+	if record:
+		wacky("NEW RECORD!", Color(1, 0.85, 0.2), 46, Vector2(427, 40), 2.6, WackyText.Style.SLAM, true)
+
+
+## Ink Splat: dark blots that cover part of the screen and drip away.
+class InkBlots extends Control:
+	var strength := 0.0:
+		set(v):
+			if absf(v - strength) > 0.01 or (v == 0.0 and strength != 0.0):
+				strength = v
+				queue_redraw()
+	const SPOTS := [[0.3, 0.42, 92.0], [0.62, 0.35, 70.0], [0.5, 0.62, 110.0], [0.2, 0.7, 60.0], [0.8, 0.6, 80.0]]
+
+	func _draw() -> void:
+		if strength <= 0.0:
+			return
+		var c := Color(0.08, 0.06, 0.14, 0.92)
+		for s: Array in SPOTS:
+			var p := Vector2(size.x * float(s[0]), size.y * float(s[1]) + (1.0 - strength) * 60.0)
+			var r: float = float(s[2]) * strength
+			draw_circle(p, r, c)
+			for i in 7:
+				var a := TAU * i / 7.0 + float(s[0]) * 9.0
+				draw_circle(p + Vector2(cos(a), sin(a)) * r * 0.95, r * 0.28, c)
+			draw_rect(Rect2(p + Vector2(-r * 0.15, 0), Vector2(r * 0.3, r * 1.3)), c)

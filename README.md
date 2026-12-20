@@ -29,6 +29,56 @@ godot --path .
 | Menu (paused or results) | M | Back |
 | Next track (results) | N | Y |
 
+In 2 players, player 1 uses W A S D, Space (drift), E (item) and Q (nitro) or the first
+gamepad. Player 2 uses the arrow keys, Shift (drift), Ctrl or Enter (item) and / or
+numpad 0 (nitro), or the second gamepad.
+
+## Game modes
+
+Choose **Race** on the title screen, then a mode:
+
+- **Grand Prix:** a cup of three races (six in the All-Star Cup). Points go 10, 8, 6, 5,
+  4, 3, 2, 1. Standings show after each race, and the top three get gold, silver or bronze
+  trophies on the podium at the end.
+- **Single race:** any track, 1 to 5 laps, with weather, time of day and mirror mode.
+- **Time trial:** you alone with three Turbo Sodas. Your best lap is saved, and next time a
+  see-through ghost of your best run races with you.
+- **Battle:** 2 minutes in the Battle Bowl arena. Hit rivals with items to score points.
+- **2 players:** split screen, top and bottom, against six AI rivals.
+
+Leave the title screen alone for 25 seconds and a demo race plays, like an arcade cabinet.
+Press any button to return.
+
+## Tracks
+
+Each track has its own road surface, landmarks and set pieces, not just a new colour scheme.
+
+| Track | Road | Set pieces |
+|---|---|---|
+| Sunset Shores | Asphalt | A wooden pier over the sea, a sandy patch that slows you, a lighthouse with a sweeping beam, a shipwreck |
+| Moonlit Gorge | Packed dirt | A plank and rope bridge over a glowing gorge, a cave lit by glowing mushrooms, a huge moon |
+| Frostbite Pass | Packed snow | Ice patches where the kart slides, an ice tunnel with icicles, an ice palace, rolling snowballs |
+| Candy Canyon | Candy stripes | Gumdrops on the road that bounce you, a chocolate river under a wafer bridge, a caramel patch that slows you, conveyor belts that push you sideways, a giant cake |
+| Neon Overdrive | Glowing grid | Boost arches you drive through, a neon tunnel, an advertising blimp, a train that crosses the road |
+| Spooky Funhouse | Cobblestones | A tunnel through a haunted house with flickering lamps, a mud patch, ghosts that drift across the road, a ferris wheel, a green moon |
+| Battle Bowl | | A round arena for Battle mode |
+
+**Weather and time:** each track has its own default, or pick clear, rain, fog or snow, and
+day, dusk or night. In fog, the fog rolls in as the race goes on.
+
+## Unlocks and the memory card
+
+Progress saves to `user://memcard.cfg` behind an old-style memory card screen ("Saving...
+do not remove the memory card"). The Records screen shows trophies and best laps.
+
+| Unlock | How |
+|---|---|
+| King Krank (racer) | Win a trophy in the Rocket Cup |
+| Pixel Unit-7 (racer) | Win a trophy in the Comet Cup |
+| All-Star Cup and Mirror mode | Win trophies in the Rocket and Comet Cups |
+| Gold Leaf paint | Win gold in any cup |
+| Prism paint | Win gold in the All-Star Cup |
+
 ## How to drive fast
 
 - **Drift:** hold drift while steering. Sparks go blue, then orange, then pink.
@@ -41,7 +91,9 @@ godot --path .
   mid-spin, you wipe out.
 - **Items:** Turbo Soda (boost), Bottle Rocket (homes on the racer ahead), Gumball Trap
   (drop behind you), Bubble Shield (blocks one hit), Rocket Rush (long boost, only in the
-  back half of the pack).
+  back half of the pack), Homing Comet (chases down the leader), Decoy Box (a trap that looks
+  like an item box), Shrink Zap (shrinks everyone ahead of you) and Ink Splat (splats ink over
+  the screens of everyone ahead).
 
 ## The cast
 
@@ -76,7 +128,9 @@ ceremony.
 
 ## Menus, settings and your kart
 
-The title screen shows the logo, a rotating tagline (driving tips, racer catchphrases and\njokes, typed out one at a time) and Race, Customize kart, How to play, Settings and Quit. Everything works
+The title screen shows the logo, a rotating tagline (driving tips, racer catchphrases and
+jokes, typed out one at a time) and Race, Customize kart, Records, How to play, Settings and
+Quit. Everything works
 with keyboard, gamepad or mouse: up and down move the cursor, left and right change a value,
 Enter confirms and Esc goes back.
 
@@ -85,7 +139,8 @@ Enter confirms and Esc goes back.
 - **Customize kart:** pick a paint colour, trim colour and racing number (1 to 99) for your
   kart. The kart on the turntable updates as you change them, and rivals keep their own
   colours and numbers.
-- **Settings:** master, music and effects volume, fullscreen, classic 480p rendering, laps,
+- **Settings:** master, music and effects volume, fullscreen, retro look (Off, Soft or
+  Crunchy: lower resolution, fewer colours and dithering), laps,
   rival difficulty (Easy, Normal, Hard), driver chatter and camera shake. Changes save as you
   make them, to `user://settings.cfg`.
 - **Pause** (Esc) has Resume, Restart race, Settings and Quit to menu.
@@ -110,7 +165,12 @@ godot --headless --path . --fixed-fps 60 --script res://tests/test_runner.gd
 godot --path . --rendering-driver opengl3 --fixed-fps 60 --script res://tests/capture.gd
 ```
 
-The test runner checks track geometry, item odds, drift and boost, lap counting, saving\nsettings, kart customization and the intro. It checks that every menu screen has something\nselected, fits the 480p screen and returns the cursor when you go back. It also runs a full\n1-lap AI race on each track.
+The test runner checks track geometry, item odds, drift and boost, lap counting, saving
+settings, kart customization and the intro. It checks that every menu screen has something
+selected, fits the 480p screen and returns the cursor when you go back. It covers each
+track's set pieces and surfaces, the save file and unlocks, the new items, split screen, the
+demo, time trial ghosts, battle scoring and a whole Grand Prix. It also runs a full 1-lap AI
+race on each track.
 
 Known issue: with the .NET build of Godot 4.7.2, the headless test runner sometimes crashes
 while shutting down, after it has printed its `Results` line. The game itself exits cleanly.

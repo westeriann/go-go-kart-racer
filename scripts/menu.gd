@@ -4,7 +4,11 @@ extends Node3D
 ## turntable, a slanted blue band with a checkered edge, and a stack of screens on it
 ## (title, race setup, customizer, how to play, settings). Back (Esc / B) pops the stack.
 
-signal start_requested(racer: int, track: int)
+signal start_requested(cfg: Dictionary)
+signal demo_requested
+
+## Seconds of no input on the title screen before the demo race starts.
+const ATTRACT_AFTER := 25.0
 
 const STATS := [["Speed", "speed", 0.8, 1.25], ["Acceleration", "accel", 0.8, 1.25],
 	["Handling", "handling", 0.8, 1.25], ["Weight", "weight", 0.7, 1.5]]
@@ -23,6 +27,7 @@ var _quote: Label
 var _stat_fills: Array[ColorRect] = []
 var _track_view: TrackView
 var _track_caption: Label
+var _attract_t := 0.0
 
 
 func _ready() -> void:
@@ -30,7 +35,11 @@ func _ready() -> void:
 	# The turntable turns in _process, so physics interpolation stays out of it.
 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	_build_stage()
+	var psx := PsxScreen.new()
+	psx.layer = 1
+	add_child(psx)
 	_ui = CanvasLayer.new()
+	_ui.layer = 2
 	add_child(_ui)
 	var band := Band.new()
 	band.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -131,6 +140,14 @@ func _build_plate() -> void:
 
 func _process(delta: float) -> void:
 	_t += delta
+	# Attract mode: left alone on the title screen, the game plays itself.
+	if _stack.size() == 1 and get_tree().get_nodes_in_group("memcard").is_empty():
+		_attract_t += delta
+		if _attract_t > ATTRACT_AFTER:
+			_attract_t = 0.0
+			demo_requested.emit()
+	else:
+		_attract_t = 0.0
 	_pivot.rotation.y = _face_yaw + sin(_t * 0.5) * 0.5
 	if _preview:
 		_preview.rig.steer = sin(_t * 0.5) * 0.4
@@ -185,6 +202,11 @@ func _focus_first(s: Control) -> void:
 			return
 
 
+func _input(event: InputEvent) -> void:
+	if event is InputEventKey or event is InputEventJoypadButton or event is InputEventMouseButton or (event is InputEventJoypadMotion and absf(event.axis_value) > 0.5):
+		_attract_t = 0.0
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel") and _stack.size() > 1:
 		get_viewport().set_input_as_handled()
@@ -210,27 +232,32 @@ func _title_screen() -> Control:
 	tag_row.add_child(Tagline.new(346.0))
 	col.add_child(tag_row)
 	col.add_child(UI.spacer(6))
-	var items := [["Race", _open_race], ["Customize kart", _open_customize],
+	var items := [["Race", _open_modes], ["Customize kart", _open_customize], ["Records", _open_records],
 		["How to play", _open_howto], ["Settings", _open_settings], ["Quit", _quit]]
 	for it: Array in items:
-		var r := UI.Row.new(it[0], 32)
+		var r := UI.Row.new(it[0], 30)
 		r.custom_minimum_size.x = 272
 		r.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		r.pressed.connect(it[1])
 		col.add_child(r)
-		col.add_child(UI.spacer(4))
+		col.add_child(UI.spacer(3))
 	var foot := UI.hints([["↑ ↓", "Select"], ["Enter", "Confirm"]])
 	foot.position = Vector2(40, 480 - 24 - 20)
 	s.add_child(foot)
+	s.set_meta("title", true)
 	return s
 
 
-func _open_race() -> void:
-	_push(_race_screen())
+func _open_modes() -> void:
+	_push(_modes_screen())
 
 
 func _open_customize() -> void:
 	_push(_customize_screen())
+
+
+func _open_records() -> void:
+	_push(_records_screen())
 
 
 func _open_howto() -> void:
@@ -250,24 +277,17 @@ func _quit() -> void:
 	get_tree().quit()
 
 
-func _racer_row(h := 36) -> UI.Row:
-	var names: Array = []
-	for r: Dictionary in GameData.RACERS:
-		names.append(r["full"])
-	var row := UI.Row.new("Racer", h)
-	row.set_values(names, Settings.racer)
-	row.swatch = GameData.RACERS[Settings.racer]["color"]
-	row.changed.connect(func(i: int) -> void:
-		Settings.racer = i
-		row.swatch = GameData.RACERS[i]["color"]
-		Settings.save()
-		_refresh_preview()
-		_refresh_racer_info()
-		Sfx.chatter(float(GameData.RACERS[i]["pitch"]), "happy", 0.12))
-	return row
+## The modes, as the attract screens of the time listed them.
+const MODES := [
+	["gp", "Grand Prix", "Three races, points for every place, a trophy at the end"],
+	["race", "Quick race", "One race on any track, any weather"],
+	["tt", "Time trial", "Just you, three Turbo Sodas and your best ghost"],
+	["battle", "Battle", "Two minutes in the Battle Bowl; most hits wins"],
+	["2p", "2 players", "Split screen. P1 on WASD or pad 1, P2 on the arrows or pad 2"],
+]
 
 
-func _race_screen() -> Control:
+func _modes_screen() -> Control:
 	var s := _screen()
 	var card := UI.card(20)
 	card.position = Vector2(24, 24)
@@ -275,43 +295,151 @@ func _race_screen() -> Control:
 	s.add_child(card)
 	var v := UI.vbox(0)
 	card.add_child(v)
-	v.add_child(UI.header("Race", "Choose a racer and a track"))
+	v.add_child(UI.header("Race", "Choose a mode"))
 	v.add_child(UI.spacer(16))
-	v.add_child(_racer_row())
-	v.add_child(UI.spacer(2))
-	var tnames: Array = []
-	for t: Dictionary in GameData.TRACKS:
-		tnames.append(t["name"])
-	var track_row := UI.Row.new("Track", 36).set_values(tnames, Settings.track)
-	track_row.changed.connect(func(i: int) -> void:
-		Settings.track = i
-		Settings.save()
-		_refresh_racer_info())
-	v.add_child(track_row)
-	v.add_child(UI.spacer(2))
-	var laps_row := UI.Row.new("Laps", 36).set_values(["1", "2", "3", "4", "5"], Settings.laps - 1)
-	laps_row.changed.connect(func(i: int) -> void:
-		Settings.laps = i + 1
-		Settings.save())
-	v.add_child(laps_row)
-	v.add_child(UI.spacer(16))
+	var blurb := UI.text("", 13, UI.TEXT_2, 500)
+	blurb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	blurb.custom_minimum_size = Vector2(300, 40)
+	for m: Array in MODES:
+		var r := UI.Row.new(m[1], 36)
+		var key: String = m[0]
+		r.pressed.connect(func() -> void: _push(_setup_screen(key)))
+		r.focus_entered.connect(func() -> void: blurb.text = m[2])
+		v.add_child(r)
+		v.add_child(UI.spacer(2))
+	v.add_child(UI.spacer(12))
+	v.add_child(blurb)
+	var foot := UI.hints([["↑ ↓", "Select"], ["Esc", "Back"]])
+	foot.position = Vector2(560, 24)
+	s.add_child(foot)
+	return s
+
+
+## Choices kept between visits to the setup screens.
+static var last := {"cup": 0, "weather": 0, "time": 0, "mirror": false, "racer2": 1}
+
+
+## Racers the player can pick: everyone not still locked.
+func _open_racers() -> Array[int]:
+	var out: Array[int] = []
+	for i in GameData.RACERS.size():
+		if SaveData.is_unlocked(String(GameData.RACERS[i].get("locked", ""))):
+			out.append(i)
+	return out
+
+
+func _racer_row(h := 36, label := "Racer", p2 := false) -> UI.Row:
+	var ids := _open_racers()
+	var names: Array = []
+	for i in ids:
+		names.append(GameData.RACERS[i]["full"])
+	var current: int = int(last["racer2"]) if p2 else Settings.racer
+	if not current in ids:
+		current = ids[0]
+	var row := UI.Row.new(label, h)
+	row.set_values(names, ids.find(current))
+	row.swatch = GameData.RACERS[current]["color"]
+	row.changed.connect(func(i: int) -> void:
+		var ri: int = ids[i]
+		row.swatch = GameData.RACERS[ri]["color"]
+		if p2:
+			last["racer2"] = ri
+		else:
+			Settings.racer = ri
+			Settings.save()
+			_refresh_preview()
+			_refresh_racer_info()
+		Sfx.chatter(float(GameData.RACERS[ri]["pitch"]), "happy", 0.12))
+	return row
+
+
+func _setup_screen(mode: String) -> Control:
+	SaveData.ensure_loaded()
+	if not Settings.racer in _open_racers():
+		Settings.racer = 0
+	var s := _screen()
+	var card := UI.card(20)
+	card.position = Vector2(24, 24)
+	card.custom_minimum_size.x = 344
+	s.add_child(card)
+	var v := UI.vbox(0)
+	card.add_child(v)
+	var title := ""
+	for m: Array in MODES:
+		if m[0] == mode:
+			title = m[1]
+	var cfg := {"mode": "race" if mode == "2p" else mode, "players": 2 if mode == "2p" else 1}
+	v.add_child(UI.header(title, "Choose a racer and a track" if mode != "gp" else "Choose a racer and a cup"))
+	v.add_child(UI.spacer(10))
+	v.add_child(_racer_row(30, "P1 racer" if mode == "2p" else "Racer"))
+	if mode == "2p":
+		v.add_child(_racer_row(30, "P2 racer", true))
+	if mode == "gp":
+		var cups: Array[int] = []
+		var cnames: Array = []
+		for i in GameData.CUPS.size():
+			if SaveData.is_unlocked(String(GameData.CUPS[i]["locked"])):
+				cups.append(i)
+				var tr := int(SaveData.trophies.get(i, 0))
+				cnames.append("%s%s" % [GameData.CUPS[i]["name"], "  (%s)" % SaveData.trophy_name(tr) if tr > 0 else ""])
+		if not int(last["cup"]) in cups:
+			last["cup"] = 0
+		var cup_row := UI.Row.new("Cup", 30).set_values(cnames, cups.find(int(last["cup"])))
+		cup_row.changed.connect(func(i: int) -> void:
+			last["cup"] = cups[i]
+			_show_track(int(GameData.CUPS[cups[i]]["tracks"][0]), "%d races" % GameData.CUPS[cups[i]]["tracks"].size()))
+		v.add_child(cup_row)
+	elif mode != "battle":
+		var tnames: Array = []
+		for t: Dictionary in GameData.TRACKS:
+			tnames.append(t["name"])
+		var track_row := UI.Row.new("Track", 30).set_values(tnames, Settings.track)
+		track_row.changed.connect(func(i: int) -> void:
+			Settings.track = i
+			Settings.save()
+			_refresh_racer_info(mode))
+		v.add_child(track_row)
+	if mode == "race" or mode == "2p":
+		var laps_row := UI.Row.new("Laps", 30).set_values(["1", "2", "3", "4", "5"], Settings.laps - 1)
+		laps_row.changed.connect(func(i: int) -> void:
+			Settings.laps = i + 1
+			Settings.save())
+		v.add_child(laps_row)
+	if mode in ["race", "2p", "battle"]:
+		var w_row := UI.Row.new("Weather", 30).set_values(Weather.WEATHERS, int(last["weather"]))
+		w_row.changed.connect(func(i: int) -> void: last["weather"] = i)
+		v.add_child(w_row)
+		var t_row := UI.Row.new("Time", 30).set_values(Weather.TIMES, int(last["time"]))
+		t_row.changed.connect(func(i: int) -> void: last["time"] = i)
+		v.add_child(t_row)
+	if mode != "battle" and SaveData.is_unlocked("mirror"):
+		var m_row := UI.Row.new("Mirror", 30).set_values(["Off", "On"], 1 if last["mirror"] else 0)
+		m_row.changed.connect(func(i: int) -> void: last["mirror"] = i == 1)
+		v.add_child(m_row)
+	v.add_child(UI.spacer(10))
 	_quote = UI.text("", 13, UI.TEXT, 500)
 	_quote.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_quote.custom_minimum_size = Vector2(300, 0)
+	# Modes with many rows leave no room for the catchphrase.
+	_quote.visible = mode in ["gp", "tt", "battle"]
 	v.add_child(_quote)
-	v.add_child(UI.spacer(12))
-	var info := UI.hbox(20)
+	if _quote.visible:
+		v.add_child(UI.spacer(8))
+	var info := UI.hbox(16)
 	v.add_child(info)
-	var stats := UI.vbox(6)
-	stats.custom_minimum_size.x = 164
+	var stats := GridContainer.new()
+	stats.columns = 2
+	stats.add_theme_constant_override("h_separation", 12)
+	stats.add_theme_constant_override("v_separation", 6)
+	stats.custom_minimum_size.x = 176
 	info.add_child(stats)
 	_stat_fills.clear()
 	for st: Array in STATS:
-		var row := UI.vbox(3)
-		row.add_child(UI.text(String(st[0]).to_upper(), 11, UI.TEXT_2, 600))
+		var row := UI.vbox(2)
+		row.add_child(UI.text(String(st[0]).to_upper(), 10, UI.TEXT_2, 600))
 		var track := ColorRect.new()
 		track.color = Color(UI.OUTLINE, 0.9)
-		track.custom_minimum_size = Vector2(164, 8)
+		track.custom_minimum_size = Vector2(82, 8)
 		var fill := ColorRect.new()
 		fill.color = UI.ACCENT
 		fill.position = Vector2(1, 1)
@@ -320,28 +448,42 @@ func _race_screen() -> Control:
 		row.add_child(track)
 		stats.add_child(row)
 		_stat_fills.append(fill)
-	var tv := UI.vbox(4)
-	info.add_child(tv)
 	_track_view = TrackView.new()
-	_track_view.custom_minimum_size = Vector2(116, 76)
-	tv.add_child(_track_view)
+	_track_view.custom_minimum_size = Vector2(104, 56)
+	info.add_child(_track_view)
+	v.add_child(UI.spacer(4))
 	_track_caption = UI.text("", 12, UI.TEXT_2, 500)
-	tv.add_child(_track_caption)
-	v.add_child(UI.spacer(20))
-	var go := UI.Row.new("Start race", 40)
+	v.add_child(_track_caption)
+	v.add_child(UI.spacer(12))
+	var go := UI.Row.new("Start", 40)
 	go.primary = true
 	go.pressed.connect(func() -> void:
 		Settings.save()
-		start_requested.emit(Settings.racer, Settings.track))
+		cfg["track"] = Settings.track
+		cfg["mirror"] = bool(last["mirror"]) and mode != "battle"
+		cfg["weather"] = Weather.WEATHER_KEYS[int(last["weather"])] if mode in ["race", "2p", "battle"] else "default"
+		cfg["time"] = Weather.TIME_KEYS[int(last["time"])] if mode in ["race", "2p", "battle"] else "default"
+		cfg["cup"] = int(last["cup"])
+		cfg["racer2"] = int(last["racer2"]) if mode == "2p" else -1
+		start_requested.emit(cfg))
 	v.add_child(go)
 	var foot := UI.hints([["← →", "Change"], ["Esc", "Back"]])
 	foot.position = Vector2(560, 24)
 	s.add_child(foot)
-	_refresh_racer_info()
+	_refresh_racer_info(mode)
 	return s
 
 
-func _refresh_racer_info() -> void:
+func _show_track(t: int, caption: String) -> void:
+	if _track_view == null or not is_instance_valid(_track_view):
+		return
+	var pts: Array = GameData.ARENA["points"] if t < 0 else GameData.TRACKS[t]["points"]
+	_track_view.points = pts
+	_track_view.queue_redraw()
+	_track_caption.text = caption
+
+
+func _refresh_racer_info(mode := "race") -> void:
 	if _quote == null or not is_instance_valid(_quote):
 		return
 	var r: Dictionary = GameData.RACERS[Settings.racer]
@@ -349,12 +491,80 @@ func _refresh_racer_info() -> void:
 	for i in STATS.size():
 		var st: Array = STATS[i]
 		var norm := clampf((float(r[st[1]]) - st[2]) / (st[3] - st[2]), 0.06, 1.0)
-		_stat_fills[i].size.x = 162.0 * norm
-	var td: Dictionary = GameData.TRACKS[Settings.track]
-	_track_view.points = td["points"]
-	_track_view.queue_redraw()
-	_track_caption.text = "Beach, daytime" if td["theme"] == "beach" else "Canyon, night"
+		_stat_fills[i].size.x = (_stat_fills[i].get_parent() as Control).custom_minimum_size.x * norm - 2.0
+	if mode == "battle":
+		_show_track(-1, String(GameData.ARENA["caption"]))
+	elif mode == "gp":
+		var cup: Dictionary = GameData.CUPS[int(last["cup"])]
+		_show_track(int(cup["tracks"][0]), "%d races" % cup["tracks"].size())
+	else:
+		var td: Dictionary = GameData.TRACKS[Settings.track]
+		var cap := String(td["caption"])
+		if mode == "tt":
+			var rec: Dictionary = SaveData.best.get(SaveData.track_key(Settings.track, bool(last["mirror"])), {})
+			cap = "Record %s" % Hud.fmt_time(float(rec["time"])) if rec.size() > 0 else "No record yet"
+		_show_track(Settings.track, cap)
 
+
+## Memory card contents: trophies and best times on the left, unlocks on the right.
+func _records_screen() -> Control:
+	SaveData.ensure_loaded()
+	var s := _screen()
+	var card := UI.card(20)
+	card.position = Vector2(24, 24)
+	card.custom_minimum_size.x = 600
+	s.add_child(card)
+	var v := UI.vbox(0)
+	card.add_child(v)
+	v.add_child(UI.header("Records", "%d races  ·  %d wins" % [SaveData.races, SaveData.wins]))
+	v.add_child(UI.spacer(12))
+	var cols := UI.hbox(28)
+	v.add_child(cols)
+	var left := UI.vbox(3)
+	left.custom_minimum_size.x = 250
+	cols.add_child(left)
+	var right := UI.vbox(3)
+	right.custom_minimum_size.x = 280
+	cols.add_child(right)
+	left.add_child(UI.text("TROPHIES", 11, UI.ACCENT, 600))
+	for i in GameData.CUPS.size():
+		var h := UI.hbox(10)
+		var tr := int(SaveData.trophies.get(i, 0))
+		var dot := ColorRect.new()
+		dot.color = SaveData.trophy_color(tr)
+		dot.custom_minimum_size = Vector2(10, 10)
+		dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		h.add_child(dot)
+		var nm := UI.text(GameData.CUPS[i]["name"], 13, UI.TEXT, 500, false)
+		nm.custom_minimum_size.x = 140
+		h.add_child(nm)
+		h.add_child(UI.text(SaveData.trophy_name(tr) if tr > 0 else "—", 13, UI.TEXT_2, 500, false))
+		left.add_child(h)
+	left.add_child(UI.spacer(8))
+	left.add_child(UI.text("BEST TIMES", 11, UI.ACCENT, 600))
+	for t in GameData.TRACKS.size():
+		var rec: Dictionary = SaveData.best.get(SaveData.track_key(t, false), {})
+		var h := UI.hbox(10)
+		var nm := UI.text(GameData.TRACKS[t]["name"], 13, UI.TEXT, 500, false)
+		nm.custom_minimum_size.x = 160
+		h.add_child(nm)
+		h.add_child(UI.text(Hud.fmt_time(float(rec["time"])) if rec.size() > 0 else "—", 13, UI.TEXT_2, 500, false))
+		left.add_child(h)
+	right.add_child(UI.text("UNLOCKS", 11, UI.ACCENT, 600))
+	for u: Array in SaveData.UNLOCKS:
+		var got := SaveData.is_unlocked(u[0])
+		right.add_child(UI.text(u[1], 13, UI.TEXT if got else UI.TEXT_2, 500, false))
+		var how := UI.text("Unlocked" if got else u[2], 11, UI.ACCENT if got else UI.TEXT_2, 500, false)
+		how.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		how.custom_minimum_size.x = 270
+		right.add_child(how)
+	v.add_child(UI.spacer(14))
+	var back := UI.Row.new("Back", 36)
+	back.custom_minimum_size.x = 200
+	back.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	back.pressed.connect(_pop)
+	v.add_child(back)
+	return s
 
 func _customize_screen() -> Control:
 	var s := _screen()
@@ -368,10 +578,16 @@ func _customize_screen() -> Control:
 	v.add_child(UI.spacer(16))
 	v.add_child(_racer_row())
 	v.add_child(UI.spacer(2))
+	var paint_ids: Array[int] = []
 	var paint_names: Array = []
-	for p: Array in Settings.PAINTS:
-		paint_names.append(p[0])
-	var paint := UI.Row.new("Paint", 36).set_values(paint_names, Settings.paint)
+	for i in Settings.PAINTS.size():
+		var p: Array = Settings.PAINTS[i]
+		if p.size() < 3 or SaveData.is_unlocked(p[2]):
+			paint_ids.append(i)
+			paint_names.append(p[0])
+	if not Settings.paint in paint_ids:
+		Settings.paint = 0
+	var paint := UI.Row.new("Paint", 36).set_values(paint_names, paint_ids.find(Settings.paint))
 	var trim_names: Array = []
 	for p: Array in Settings.TRIMS:
 		trim_names.append(p[0])
@@ -386,7 +602,7 @@ func _customize_screen() -> Control:
 		paint.queue_redraw()
 		trim.queue_redraw()
 	paint.changed.connect(func(i: int) -> void:
-		Settings.paint = i
+		Settings.paint = paint_ids[i]
 		_after_custom(sync))
 	trim.changed.connect(func(i: int) -> void:
 		Settings.trim = i

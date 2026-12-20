@@ -178,8 +178,9 @@ static func hints(pairs: Array) -> HBoxContainer:
 
 
 ## Focus without the select blip (screens grabbing focus on open).
-static func focus(c: Control) -> void:
-	if c == null or not c.is_inside_tree():
+static func focus(c: Variant) -> void:
+	# Deferred calls can arrive after the screen was freed.
+	if not is_instance_valid(c) or not (c is Control) or not c.is_inside_tree():
 		return
 	mute_focus = true
 	c.grab_focus()
