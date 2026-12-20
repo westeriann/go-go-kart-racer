@@ -14,6 +14,21 @@ Open the folder in the Godot 4.7 editor and press F5, or run from a terminal:
 godot --path . 
 ```
 
+## Build a Windows .exe
+
+```
+powershell -ExecutionPolicy Bypass -File tools/build_windows.ps1
+```
+
+This writes one self-contained `export/GoGoKartRacer.exe` (about 105 MB, game data embedded).
+It needs the Godot 4.7.2 export templates (Editor > Manage Export Templates). The game is
+pure GDScript, so the standard Windows template works even from the .NET editor build; the
+script points the `Windows Desktop` preset at it for the export and then restores
+`export_presets.cfg`. Pass `-Godot <path>` if `godot` is not on your PATH.
+
+When the game runs, its settings, memory card and log are in
+`%APPDATA%\Godot\app_userdata\Go Go Kart Racer!` (the log is `logs\godot.log`).
+
 ## Controls
 
 | Action | Keyboard | Gamepad |
