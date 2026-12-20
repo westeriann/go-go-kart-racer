@@ -15,7 +15,7 @@ func _initialize() -> void:
 	SaveData.reset()
 	await process_frame
 	for t: String in ["test_track_geometry", "test_mirror_and_hazards", "test_track_features", "test_announcer", "test_item_weights", "test_characters",
-			"test_drift_boost", "test_lap_logic", "test_settings_file", "test_save_and_unlocks", "test_menu_screens",
+			"test_drift_boost", "test_lap_logic", "test_settings_file", "test_save_and_unlocks", "test_tagline", "test_menu_screens",
 			"test_custom_kart", "test_intro", "test_new_items", "test_split_screen", "test_demo_and_attract",
 			"test_time_trial", "test_battle", "test_grand_prix"]:
 		if await call(t) != true:
@@ -74,6 +74,64 @@ func _reset_settings() -> void:
 	Settings.number = 7
 
 
+## True when a parent clips this control, like the tagline ticker's long text strip.
+func _clipped(c: Control) -> bool:
+	var p := c.get_parent()
+	while p is Control:
+		if (p as Control).clip_contents:
+			return true
+		p = p.get_parent()
+	return false
+
+
+## The title tagline never wraps and never gets cut off: short lines type out and hold,
+## long ones roll left until their last character is inside the strip, then move on.
+func test_tagline() -> bool:
+	var tl := Tagline.new(346.0)
+	root.add_child(tl)
+	await _frames(2)
+	var longest := 0
+	var longest_w := 0.0
+	var count := Tagline.TIPS.size() + Tagline.JOKES.size() + GameData.RACERS.size()
+	for i in count:
+		tl.show_line(i)
+		if tl._text_w > longest_w:
+			longest_w = tl._text_w
+			longest = i
+	check(longest_w > tl._view_w() * 1.5, "tagline: some lines are much longer than the strip (%.0f vs %.0f px)" % [longest_w, tl._view_w()])
+	check(tl._clip.clip_contents and tl._text.autowrap_mode == TextServer.AUTOWRAP_OFF, "tagline: one line, clipped, never wraps")
+	check(tl.size.y <= 26.0, "tagline: strip stays one line tall (%.0f px)" % tl.size.y)
+	# Play the longest line through and watch it roll to its end.
+	tl.set_process(false)
+	tl.show_line(longest)
+	var text := tl.current_text()
+	var phases := {}
+	var end_in_view := false
+	var sim := 0.0
+	while tl.current_text() == text and sim < 60.0:
+		tl._process(1.0 / 60.0)
+		sim += 1.0 / 60.0
+		phases[tl._phase] = true
+		if tl._phase == Tagline.END:
+			end_in_view = tl._text.position.x + tl._text_w <= tl._view_w() + 1.0
+	check(phases.has(Tagline.READING) and phases.has(Tagline.ROLLING) and phases.has(Tagline.END), "tagline: long line pauses, rolls and holds its end")
+	check(end_in_view, "tagline: the last character of a long line reaches the strip")
+	check(tl.current_text() != text and sim < 40.0, "tagline: long line moves on afterwards (%.1f s)" % sim)
+	# A short line never rolls.
+	tl.show_line(Tagline.TIPS.size())   # "Brakes sold separately."
+	phases.clear()
+	text = tl.current_text()
+	sim = 0.0
+	while tl.current_text() == text and sim < 30.0:
+		tl._process(1.0 / 60.0)
+		sim += 1.0 / 60.0
+		phases[tl._phase] = true
+	check(phases.has(Tagline.HOLDING) and not phases.has(Tagline.ROLLING), "tagline: short line types out and holds without rolling")
+	tl.queue_free()
+	await _frames(1)
+	return true
+
+
 ## Every menu screen opens with something focused (gamepad players are never stuck),
 ## stays inside the 854x480 canvas, and Back returns focus to where it was.
 func test_menu_screens() -> bool:
@@ -96,7 +154,7 @@ func test_menu_screens() -> bool:
 		var off := 0
 		for n in top.find_children("*", "Control", true, false):
 			var c := n as Control
-			if c.is_visible_in_tree() and c.size.x > 0.0 and not screen.encloses(c.get_global_rect()):
+			if c.is_visible_in_tree() and c.size.x > 0.0 and not _clipped(c) and not screen.encloses(c.get_global_rect()):
 				off += 1
 				print("    off-screen: %s %s" % [c.get_class(), c.get_global_rect()])
 		check(off == 0, "menu %s: everything fits on screen" % name)

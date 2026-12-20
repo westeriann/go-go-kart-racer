@@ -128,8 +128,8 @@ ceremony.
 
 ## Menus, settings and your kart
 
-The title screen shows the logo, a rotating tagline (driving tips, racer catchphrases and
-jokes, typed out one at a time) and Race, Customize kart, Records, How to play, Settings and
+The title screen shows the logo, a tagline ticker (driving tips, racer catchphrases and
+jokes, typed out one at a time; long lines pause, then roll left until their end is in view, so a line can be any length) and Race, Customize kart, Records, How to play, Settings and
 Quit. Everything works
 with keyboard, gamepad or mouse: up and down move the cursor, left and right change a value,
 Enter confirms and Esc goes back.

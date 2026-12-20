@@ -229,7 +229,7 @@ func _title_screen() -> Control:
 	var tag_row := UI.hbox(0)
 	tag_row.add_child(UI.spacer(0))
 	tag_row.get_child(0).custom_minimum_size.x = 14
-	tag_row.add_child(Tagline.new(346.0))
+	tag_row.add_child(Tagline.new(332.0))
 	col.add_child(tag_row)
 	col.add_child(UI.spacer(6))
 	var items := [["Race", _open_modes], ["Customize kart", _open_customize], ["Records", _open_records],
