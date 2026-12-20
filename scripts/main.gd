@@ -63,6 +63,7 @@ func _start_race() -> void:
 		"time": String(session.get("time", "default")),
 		"players": int(session.get("players", 1)),
 		"racer2": int(session.get("racer2", -1)),
+		"cc": Settings.speed_class,
 	}
 	if mode == "tt":
 		opts["laps"] = 3
@@ -85,7 +86,7 @@ func _start_demo() -> void:
 	add_child(race)
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
-	race.setup(rng.randi() % GameData.TRACKS.size(), rng.randi() % GameData.GRID_RACERS, {"mode": "demo", "laps": 3,
+	race.setup(rng.randi() % GameData.TRACKS.size(), rng.randi() % GameData.GRID_RACERS, {"mode": "demo", "laps": 3, "cc": 1,
 		"time": Weather.TIME_KEYS[rng.randi() % Weather.TIME_KEYS.size()]})
 	race.exit_requested.connect(func(_a: String) -> void: _show_menu.call_deferred())
 	current = race

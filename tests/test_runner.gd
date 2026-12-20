@@ -15,7 +15,7 @@ func _initialize() -> void:
 	SaveData.reset()
 	await process_frame
 	for t: String in ["test_track_geometry", "test_mirror_and_hazards", "test_track_features", "test_announcer", "test_item_weights", "test_characters",
-			"test_drift_boost", "test_lap_logic", "test_settings_file", "test_save_and_unlocks", "test_tagline", "test_menu_screens",
+			"test_drift_boost", "test_drift_steering", "test_speed_classes", "test_pixelation_and_units", "test_lap_logic", "test_settings_file", "test_save_and_unlocks", "test_tagline", "test_menu_screens",
 			"test_custom_kart", "test_intro", "test_new_items", "test_split_screen", "test_demo_and_attract",
 			"test_time_trial", "test_battle", "test_grand_prix"]:
 		if await call(t) != true:
@@ -25,6 +25,11 @@ func _initialize() -> void:
 		if await test_ai_race(ti) != true:
 			failed += 1
 			push_error("FAIL ai race %d did not finish" % ti)
+	# The fastest class has to stay drivable for the AI too.
+	for ti in GameData.TRACKS.size():
+		if await test_ai_race(ti, 3) != true:
+			failed += 1
+			push_error("FAIL 200cc ai race %d did not finish" % ti)
 	print("Results: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -72,6 +77,9 @@ func _reset_settings() -> void:
 	Settings.paint = 0
 	Settings.trim = 0
 	Settings.number = 7
+	Settings.units = 0
+	Settings.pixelation = 50
+	Settings.speed_class = 1
 
 
 ## True when a parent clips this control, like the tagline ticker's long text strip.
@@ -355,6 +363,115 @@ func test_drift_boost() -> bool:
 	return true
 
 
+## Drifting steers like a classic kart racer: steering out of the drift widens the arc,
+## steering into it tightens it, the kart keeps its speed, and a drift can start after
+## the hop as long as drift is held and you steer.
+func test_drift_steering() -> bool:
+	var w := _flat_test_world()
+	var world: Node3D = w[0]
+	var k: Kart = w[1]
+	k.in_throttle = 1.0
+	await _frames(150)
+	var top := k.speed
+	# Hop with no steering, then steer half a second later: the drift still starts.
+	k.in_drift = true
+	k.in_steer = 0.0
+	await _frames(30)
+	check(not k.drifting, "a hop without steering is not a drift yet")
+	k.in_steer = 1.0
+	await _frames(3)
+	check(k.drifting and k.drift_dir == 1, "steering while still holding drift starts it after the hop")
+	# Compare turn rates: into the drift, neutral, and out of it.
+	var rates := {}
+	for s: float in [1.0, 0.0, -1.0]:
+		k.in_steer = s
+		await _frames(10)
+		var y0 := k.yaw
+		await _frames(30)
+		rates[s] = absf(angle_difference(y0, k.yaw)) / 0.5
+	print("  drift turn rates  in %.2f  neutral %.2f  out %.2f rad/s" % [rates[1.0], rates[0.0], rates[-1.0]])
+	check(rates[1.0] > rates[0.0] and rates[0.0] > rates[-1.0], "steering into the drift tightens it, out of it widens it")
+	check(rates[-1.0] < k.turn_rate * 0.35, "steering out gives a wide, nearly straight arc")
+	check(k.drifting, "the drift holds through all of that")
+	check(k.speed > top * 0.95, "drifting keeps nearly full speed (%.1f of %.1f)" % [k.speed, top])
+	k.in_drift = false
+	k.in_steer = 0.0
+	await _frames(2)
+	check(k.boost_time > 0.0, "a long drift releases into a boost")
+	world.free()
+	return true
+
+
+## Engine classes: each one is faster, a class change never compounds, Time Trial is
+## always 150cc, and rockets keep up with the karts.
+func test_speed_classes() -> bool:
+	var k := Kart.new()
+	k.setup(GameData.RACERS[0].duplicate(), false)
+	var base_speed := k.max_speed
+	var last := 0.0
+	var faster := true
+	for i in Settings.CLASSES.size():
+		k.set_speed_class(Settings.CLASS_SPEED[i])
+		faster = faster and k.max_speed > last
+		last = k.max_speed
+	check(faster, "every class is faster than the one before")
+	k.set_speed_class(Settings.CLASS_SPEED[3])
+	k.set_speed_class(Settings.CLASS_SPEED[3])
+	check(is_equal_approx(k.max_speed, base_speed * Settings.CLASS_SPEED[3]), "applying a class twice does not stack")
+	k.set_speed_class(1.0)
+	check(is_equal_approx(k.max_speed, base_speed), "50cc is the original pace")
+	k.free()
+	var race := Race.new()
+	root.add_child(race)
+	race.setup(0, 0, {"mode": "tt", "cc": 0, "no_hud": true, "seed": 1})
+	await process_frame
+	check(race.speed_class == Settings.TT_CLASS, "Time Trial always runs %s" % Settings.CLASSES[Settings.TT_CLASS])
+	race.free()
+	race = Race.new()
+	root.add_child(race)
+	race.setup(0, 0, {"cc": 3, "no_hud": true, "seed": 1})
+	await process_frame
+	check(is_equal_approx(race.player.class_mult, Settings.CLASS_SPEED[3]), "the race applies the chosen class to every kart")
+	var r := Rocket.new()
+	race.add_child(r)
+	r.launch(race, race.player, race.karts[0])
+	check(r.speed > 58.0 * 1.6, "rockets fly faster in faster classes")
+	race.free()
+	await process_frame
+	return true
+
+
+## The pixelation slider maps 50% to the standard look and 0% to no filter; speed
+## readouts follow the chosen units; both survive a save and load.
+func test_pixelation_and_units() -> bool:
+	var mid: Array = Settings.pixel_look(50)
+	check(mid[0] == Vector2(512, 288) and is_equal_approx(mid[1], 40.0) and is_equal_approx(mid[2], 0.8), "pixelation 50% is the standard 512x288 look")
+	var lo: Array = Settings.pixel_look(0)
+	var hi: Array = Settings.pixel_look(100)
+	check(lo[0] == Vector2(854, 480) and is_equal_approx(lo[2], 0.0), "pixelation 0% leaves the image alone")
+	check(hi[0].y < mid[0].y and hi[1] < mid[1], "pixelation 100% is chunkier than 50%")
+	Settings.units = 0
+	check(Settings.speed_readout(100.0 / 3.6) == 100 and Settings.speed_unit() == "KM/H", "metric shows km/h")
+	Settings.units = 1
+	check(Settings.speed_readout(100.0 / 3.6) == 62 and Settings.speed_unit() == "MPH", "imperial shows mph")
+	Settings.pixelation = 70
+	Settings.speed_class = 3
+	Settings.save()
+	Settings.units = 0
+	Settings.pixelation = 50
+	Settings.speed_class = 1
+	Settings.load_file()
+	check(Settings.units == 1 and Settings.pixelation == 70 and Settings.speed_class == 3, "units, pixelation and class survive a save and load")
+	# Saves from before the slider map Off / Soft / Crunchy onto it.
+	var cfg := ConfigFile.new()
+	cfg.set_value("display", "retro_look", 1)
+	cfg.save(Settings.path)
+	Settings.load_file()
+	check(Settings.pixelation == 20, "an old Soft retro look becomes 20% pixelation")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Settings.path))
+	_reset_settings()
+	return true
+
 func test_lap_logic() -> bool:
 	var race := Race.new()
 	root.add_child(race)
@@ -391,15 +508,15 @@ func test_lap_logic() -> bool:
 	return true
 
 
-func test_ai_race(ti: int) -> bool:
+func test_ai_race(ti: int, cc := 1) -> bool:
 	var race := Race.new()
 	root.add_child(race)
-	race.setup(ti, 1, {"laps": 1, "autopilot": true, "no_hud": true, "seed": 7})
+	race.setup(ti, 1, {"laps": 1, "autopilot": true, "no_hud": true, "seed": 7, "cc": cc})
 	var frames := 0
 	while race.state != "results" and frames < 60 * 150:
 		await physics_frame
 		frames += 1
-	var name: String = GameData.TRACKS[ti]["name"]
+	var name: String = "%s %s" % [GameData.TRACKS[ti]["name"], Settings.CLASSES[cc]] if cc != 1 else String(GameData.TRACKS[ti]["name"])
 	var finishers := race.finish_order.size()
 	var total_respawns := 0
 	for k in race.karts:
@@ -410,7 +527,7 @@ func test_ai_race(ti: int) -> bool:
 	print("  %s: %d/%d finished, winner %.1f s, %d respawns, %.0f s simulated" % [name, finishers, race.karts.size(), best, total_respawns, frames / 60.0])
 	check(race.state == "results", "%s: race reaches results" % name)
 	check(finishers >= 6, "%s: most AI karts finish a lap" % name)
-	check(best > 25.0 and best < 75.0, "%s: winning lap time is sane" % name)
+	check(best > 12.0 and best < 75.0, "%s: winning lap time is sane" % name)
 	check(total_respawns <= 4, "%s: AI rarely needs respawning" % name)
 	# Victory ceremony: the top three land on their steps and the ceremony ends.
 	var pod := race.podium

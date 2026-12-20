@@ -399,6 +399,12 @@ func _setup_screen(mode: String) -> Control:
 			Settings.save()
 			_refresh_racer_info(mode))
 		v.add_child(track_row)
+	if mode != "tt":
+		var cc_row := UI.Row.new("Class", 30).set_values(Settings.CLASSES, Settings.speed_class)
+		cc_row.changed.connect(func(i: int) -> void:
+			Settings.speed_class = i
+			Settings.save())
+		v.add_child(cc_row)
 	if mode == "race" or mode == "2p":
 		var laps_row := UI.Row.new("Laps", 30).set_values(["1", "2", "3", "4", "5"], Settings.laps - 1)
 		laps_row.changed.connect(func(i: int) -> void:

@@ -20,6 +20,7 @@ var place_suffix: Label
 var place_of: Label
 var speed_label: Label
 var nitro_fill: ColorRect
+var speed_unit: Label
 var drift_fill: ColorRect
 var item_icon: ItemIcon
 var item_name: Label
@@ -264,7 +265,8 @@ func _build_speed_card() -> void:
 	var sp := UI.hbox(6)
 	speed_label = UI.text("0", 30, UI.TEXT, 600)
 	sp.add_child(speed_label)
-	var unit := UI.text("KM/H", 12, UI.ACCENT, 600)
+	speed_unit = UI.text(Settings.speed_unit(), 12, UI.ACCENT, 600)
+	var unit := speed_unit
 	unit.size_flags_vertical = Control.SIZE_SHRINK_END
 	sp.add_child(unit)
 	v.add_child(sp)
@@ -404,7 +406,8 @@ func _process(delta: float) -> void:
 		place_label.scale = Vector2.ONE * 1.18
 		create_tween().tween_property(place_label, "scale", Vector2.ONE, 0.2).set_trans(UI.TRANS).set_ease(Tween.EASE_OUT)
 	place_of.text = "of %d" % race.karts.size()
-	speed_label.text = str(int(absf(p.speed) * 3.6))
+	speed_label.text = str(Settings.speed_readout(p.speed))
+	speed_unit.text = Settings.speed_unit()
 	nitro_fill.size.x = 168.0 * p.nitro / 100.0
 	nitro_fill.color = UI.TEXT if p.nitro_active else Color(0.35, 0.8, 1.0)
 	if p.drifting:

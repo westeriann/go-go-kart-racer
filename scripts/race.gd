@@ -15,6 +15,9 @@ const TT_SODAS := 3
 var laps := 3
 var mode := "race"
 var mirror := false
+## Engine class (index into Settings.CLASSES) and its speed multiplier.
+var speed_class := 1
+var cc_mult := 1.0
 var td: Dictionary
 var track: Track
 var karts: Array[Kart] = []
@@ -74,6 +77,8 @@ func setup(t_index: int, r_index: int, options := {}) -> void:
 	mirror = bool(opts.get("mirror", false))
 	laps = int(opts.get("laps", 3))
 	autopilot = bool(opts.get("autopilot", false)) or mode == "demo"
+	speed_class = Settings.TT_CLASS if mode == "tt" else clampi(int(opts.get("cc", 1)), 0, Settings.CLASSES.size() - 1)
+	cc_mult = Settings.CLASS_SPEED[speed_class]
 	rng.seed = int(opts.get("seed", Time.get_ticks_usec()))
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	var base: Dictionary = GameData.ARENA if mode == "battle" else GameData.TRACKS[t_index]
@@ -222,6 +227,7 @@ func _spawn_karts(r_index: int, r2_index: int) -> void:
 			data = GameData.RACERS[ri].duplicate()
 			data["number"] = AI_NUMBERS[ri % AI_NUMBERS.size()]
 		k.setup(data, hi >= 0)
+		k.set_speed_class(cc_mult)
 		k.spoke.connect(_on_spoke)
 		var row := slot / 2
 		var o := track.length - 6.0 - row * 7.0 - (3.0 if slot % 2 == 1 else 0.0)

@@ -2,7 +2,10 @@ class_name PsxMat
 extends ShaderMaterial
 ## The PS1/PS2-era surface every model in the game uses:
 ## - per-vertex (Gouraud) light, so faces shade in big flat-ish gradients
-## - nearest-filtered textures, so texels show as crisp squares up close
+## - nearest-filtered textures, so texels show as crisp squares up close; further away,
+##   where a texel is smaller than a pixel, they fade to a smooth anisotropic sample, the
+##   way PS2 games filtered distant ground (pure nearest there turns into big crawling
+##   blocks at the low angles of a racing camera)
 ## - vertices snapped to a coarse screen grid: the famous PS1 wobble
 ## - partly affine texture mapping: textures swim a little on big polygons
 ## - untextured surfaces still get a faint speckle so nothing looks like clean plastic
@@ -123,7 +126,7 @@ render_mode %s;
 global uniform float psx_snap;
 global uniform float psx_affine;
 uniform vec4 albedo : source_color = vec4(1.0);
-uniform sampler2D tex : source_color, filter_nearest_mipmap, repeat_enable, hint_default_white;
+uniform sampler2D tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable, hint_default_white;
 uniform float grain = 0.0;
 uniform vec3 uv_scale = vec3(1.0);
 uniform vec3 uv_offset = vec3(0.0);
@@ -148,7 +151,20 @@ void vertex() {
 void fragment() {
 	vec2 uv = mix(UV, affine_uv.xy / affine_uv.z, psx_affine);
 	uv *= mix(1.0, 5.0, grain);
-	vec4 c = albedo * texture(tex, uv);
+	// Crisp texels while a texel covers more than a pixel; smooth once it covers less.
+	// One linear, anisotropic sampler: up close the UV snaps to texel centres, which reads
+	// exactly like nearest filtering. (GLES3 keeps one filter per texture, so a second
+	// nearest sampler on the same texture would just inherit this one's filter.)
+	vec2 ts = vec2(textureSize(tex, 0));
+	vec2 gx = dFdx(uv);
+	vec2 gy = dFdy(uv);
+	vec2 dx = gx * ts;
+	vec2 dy = gy * ts;
+	float lod = 0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-8));
+	vec2 snapped = (floor(uv * ts) + 0.5) / ts;
+	vec4 crisp = textureGrad(tex, snapped, gx, gy);
+	vec4 smooth_c = textureGrad(tex, uv, gx, gy);
+	vec4 c = albedo * mix(crisp, smooth_c, smoothstep(-0.5, 0.5, lod));
 	c *= mix(vec4(1.0), COLOR, use_vcol);
 	%s
 }

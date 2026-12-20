@@ -61,6 +61,11 @@ Choose **Race** on the title screen, then a mode:
 - **Battle:** 2 minutes in the Battle Bowl arena. Hit rivals with items to score points.
 - **2 players:** split screen, top and bottom, against six AI rivals.
 
+Races, cups and battles run in one of four engine classes, picked on the setup screen:
+**50cc** (the original pace), **100cc** (default, 1.25x), **150cc** (1.45x) and
+**200cc** (1.7x). Acceleration, steering and rockets scale with the class. Time Trial always
+runs 150cc so records and ghosts stay comparable.
+
 Leave the title screen alone for 25 seconds and a demo race plays, like an arcade cabinet.
 Press any button to return.
 
@@ -96,8 +101,11 @@ do not remove the memory card"). The Records screen shows trophies and best laps
 
 ## How to drive fast
 
-- **Drift:** hold drift while steering. Sparks go blue, then orange, then pink.
-  Release for a boost that gets longer with each colour.
+- **Drift:** hold drift and steer (at the hop or any time after it) to start sliding. While
+  drifting, steer into the corner to tighten the arc or out of it to widen it into a gentle
+  curve, so you can hold one drift through a whole bend. You keep your speed. Sparks go blue,
+  then orange, then pink, faster the more you work the stick. Release for a boost that gets
+  longer with each colour.
 - **Turbo start:** start holding accelerate during the "2". If you hold too early,
   the kart stalls.
 - **Nitro:** fill the meter by drifting, near misses, slipstreaming behind a kart,
@@ -149,13 +157,14 @@ Quit. Everything works
 with keyboard, gamepad or mouse: up and down move the cursor, left and right change a value,
 Enter confirms and Esc goes back.
 
-- **Race:** pick a racer, a track and 1 to 5 laps. The screen shows the racer's stats, their
+- **Race:** pick a racer, a track, an engine class and 1 to 5 laps. The screen shows the racer's stats, their
   catchphrase and a map of the track.
 - **Customize kart:** pick a paint colour, trim colour and racing number (1 to 99) for your
   kart. The kart on the turntable updates as you change them, and rivals keep their own
   colours and numbers.
-- **Settings:** master, music and effects volume, announcer voice (Male, Female or Off), fullscreen, retro look (Off, Soft or
-  Crunchy: lower resolution, fewer colours and dithering), laps,
+- **Settings:** master, music and effects volume, announcer voice (Male, Female or Off), fullscreen, a **Pixelation** slider
+  (0% is no filter, 50% the standard look of 288p pixels, fewer colours and dithering, 100% the
+  chunkiest), **Units** (Metric km/h or Imperial mph for the speedometer), laps,
   rival difficulty (Easy, Normal, Hard), driver chatter and camera shake. Changes save as you
   make them, to `user://settings.cfg`.
 - **Pause** (Esc) has Resume, Restart race, Settings and Quit to menu.

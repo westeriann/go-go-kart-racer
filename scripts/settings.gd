@@ -6,14 +6,15 @@ extends RefCounted
 ## Where settings live. Tests point this elsewhere.
 static var path := "user://settings.cfg"
 const DIFFICULTIES := ["Easy", "Normal", "Hard"]
-## Retro look: Off, Soft (480p, light dither) or Crunchy (288p pixels, 15-bit colour).
-## [vertex snap, affine amount] for each. Both stay at 0: wobbling vertices and swimming
-## textures made the road crawl as you drove, so the look comes from resolution,
-## colour depth, dither and tiny textures instead.
-const RETRO_LOOKS := ["Off", "Soft", "Crunchy"]
 ## Race announcer voice (Kenney Voiceover Pack through a fighting-game style reverb chain).
 const ANNOUNCERS := ["Male", "Female", "Off"]
-const RETRO_SHADER := [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]
+## Engine classes and their speed multipliers. 50cc is the original pace.
+const CLASSES := ["50cc", "100cc", "150cc", "200cc"]
+const CLASS_SPEED := [1.0, 1.25, 1.45, 1.7]
+## Time Trial always runs this class, so records and ghosts compare fairly.
+const TT_CLASS := 2
+## Speed readout units.
+const UNITS := ["Metric (km/h)", "Imperial (mph)"]
 ## AI pace per difficulty: [min skill, max skill, rubber-band strength]
 const DIFFICULTY_PACE := [[0.86, 0.9, 0.6], [0.95, 1.0, 1.0], [1.0, 1.04, 1.25]]
 
@@ -47,13 +48,20 @@ static var master := 80
 static var music := 70
 static var effects := 90
 static var laps := 3
+## Engine class for races, cups and battles (Time Trial always runs 150cc).
+static var speed_class := 1
 static var difficulty := 1
 static var chatter := true
 static var announcer := 0
 static var shake := true
 static var fullscreen := false
 static var classic_480p := true
-static var retro_look := 2
+## Pixelation filter strength, 0-100. 50 is the game's standard look (288p pixels,
+## 15-bit colour, light dither); 0 turns the filter off. The PS1 vertex wobble and
+## texture swim stay off at every strength: they made the road crawl as you drove.
+static var pixelation := 50
+## 0 metric, 1 imperial.
+static var units := 0
 static var racer := 0
 static var track := 0
 static var paint := 0
@@ -82,7 +90,13 @@ static func load_file() -> void:
 	shake = cfg.get_value("race", "shake", shake)
 	fullscreen = cfg.get_value("display", "fullscreen", fullscreen)
 	classic_480p = cfg.get_value("display", "classic_480p", classic_480p)
-	retro_look = clampi(cfg.get_value("display", "retro_look", retro_look), 0, RETRO_LOOKS.size() - 1)
+	if cfg.has_section_key("display", "pixelation"):
+		pixelation = clampi(cfg.get_value("display", "pixelation", pixelation), 0, 100)
+	elif cfg.has_section_key("display", "retro_look"):
+		# Older saves had Off / Soft / Crunchy.
+		pixelation = [0, 20, 50][clampi(cfg.get_value("display", "retro_look", 2), 0, 2)]
+	units = clampi(cfg.get_value("display", "units", units), 0, UNITS.size() - 1)
+	speed_class = clampi(cfg.get_value("race", "speed_class", speed_class), 0, CLASSES.size() - 1)
 	racer = clampi(cfg.get_value("kart", "racer", racer), 0, GameData.RACERS.size() - 1)
 	track = clampi(cfg.get_value("kart", "track", track), 0, GameData.TRACKS.size() - 1)
 	paint = clampi(cfg.get_value("kart", "paint", paint), 0, PAINTS.size() - 1)
@@ -102,7 +116,9 @@ static func save() -> void:
 	cfg.set_value("race", "shake", shake)
 	cfg.set_value("display", "fullscreen", fullscreen)
 	cfg.set_value("display", "classic_480p", classic_480p)
-	cfg.set_value("display", "retro_look", retro_look)
+	cfg.set_value("display", "pixelation", pixelation)
+	cfg.set_value("display", "units", units)
+	cfg.set_value("race", "speed_class", speed_class)
 	cfg.set_value("kart", "racer", racer)
 	cfg.set_value("kart", "track", track)
 	cfg.set_value("kart", "paint", paint)
@@ -116,8 +132,8 @@ static func apply() -> void:
 	Sfx.set_value("master", master / 100.0)
 	Sfx.set_value("music_vol", 0.55 * music / 100.0)
 	Sfx.set_value("sfx_vol", effects / 100.0)
-	RenderingServer.global_shader_parameter_set("psx_snap", RETRO_SHADER[retro_look][0])
-	RenderingServer.global_shader_parameter_set("psx_affine", RETRO_SHADER[retro_look][1])
+	RenderingServer.global_shader_parameter_set("psx_snap", 0.0)
+	RenderingServer.global_shader_parameter_set("psx_affine", 0.0)
 	if DisplayServer.get_name() == "headless":
 		return
 	var want := DisplayServer.WINDOW_MODE_FULLSCREEN if fullscreen else DisplayServer.WINDOW_MODE_WINDOWED
@@ -138,6 +154,30 @@ static func player_racer(index: int) -> Dictionary:
 		d["trim"] = TRIMS[trim][1]
 	d["number"] = number
 	return d
+
+
+## A speed in m/s as the number the HUD shows, in the chosen units.
+static func speed_readout(mps: float) -> int:
+	return int(absf(mps) * (3.6 if units == 0 else 2.23694))
+
+
+static func speed_unit() -> String:
+	return "KM/H" if units == 0 else "MPH"
+
+
+## [pixel grid, colour levels per channel, dither strength] for a pixelation of 0-100.
+## 0 is no filter; 50 is 512x288 pixels, 40 levels, 0.8 dither; 100 is 284x160, 16 levels.
+static func pixel_look(p: int) -> Array:
+	var t := clampf(p / 100.0, 0.0, 1.0)
+	var h: float
+	var levels: float
+	if t <= 0.5:
+		h = 480.0 * pow(288.0 / 480.0, t * 2.0)
+		levels = 255.0 * pow(40.0 / 255.0, t * 2.0)
+	else:
+		h = 288.0 * pow(160.0 / 288.0, (t - 0.5) * 2.0)
+		levels = 40.0 * pow(16.0 / 40.0, (t - 0.5) * 2.0)
+	return [Vector2(roundf(h * 854.0 / 480.0), roundf(h)), roundf(levels), minf(1.0, t * 1.6)]
 
 
 static func ai_pace() -> Array:

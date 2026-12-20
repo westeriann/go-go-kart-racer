@@ -38,7 +38,7 @@ func _init() -> void:
 	_section(left, "Display")
 	_option(left, "Fullscreen", ONOFF, int(Settings.fullscreen), func(i: int) -> void: Settings.fullscreen = i == 1)
 	_option(left, "Classic 480p", ONOFF, int(Settings.classic_480p), func(i: int) -> void: Settings.classic_480p = i == 1)
-	_option(left, "Retro look", Settings.RETRO_LOOKS, Settings.retro_look, func(i: int) -> void: Settings.retro_look = i)
+	_volume(left, "Pixelation", Settings.pixelation, func(i: int) -> void: Settings.pixelation = i * 10)
 
 	_section(right, "Race", true)
 	_option(right, "Laps", ["1", "2", "3", "4", "5"], Settings.laps - 1, func(i: int) -> void: Settings.laps = i + 1)
@@ -48,6 +48,7 @@ func _init() -> void:
 		Settings.announcer = i
 		Voice.say("ready", true))
 	_option(right, "Camera shake", ONOFF, int(Settings.shake), func(i: int) -> void: Settings.shake = i == 1)
+	_option(right, "Units", ["Metric", "Imperial"], Settings.units, func(i: int) -> void: Settings.units = i)
 
 	v.add_child(UI.spacer(20))
 	var foot := UI.hbox(16)
