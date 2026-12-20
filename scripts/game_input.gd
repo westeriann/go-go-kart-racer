@@ -33,6 +33,43 @@ static func setup() -> void:
 	_buttons("to_menu", [JOY_BUTTON_BACK])
 	_keys("next_track", [KEY_N])
 	_buttons("next_track", [JOY_BUTTON_Y])
+	# Split-screen: player 1 on WASD and the first pad, player 2 on the arrows,
+	# the right-hand keys and the second pad.
+	var sets := [
+		[0, {"accelerate": [KEY_W], "brake": [KEY_S], "steer_left": [KEY_A], "steer_right": [KEY_D],
+			"drift": [KEY_SPACE], "item": [KEY_E], "nitro": [KEY_Q]}],
+		[1, {"accelerate": [KEY_UP], "brake": [KEY_DOWN], "steer_left": [KEY_LEFT], "steer_right": [KEY_RIGHT],
+			"drift": [KEY_SHIFT], "item": [KEY_CTRL, KEY_ENTER], "nitro": [KEY_KP_0, KEY_SLASH]}],
+	]
+	for s: Array in sets:
+		var dev: int = s[0]
+		var keys: Dictionary = s[1]
+		var p := "p%d_" % (dev + 1)
+		for a: String in keys:
+			_keys(p + a, keys[a])
+		_pad(p + "accelerate", dev, [JOY_BUTTON_A], JOY_AXIS_TRIGGER_RIGHT, 1.0)
+		_pad(p + "brake", dev, [JOY_BUTTON_X], JOY_AXIS_TRIGGER_LEFT, 1.0)
+		_pad(p + "steer_left", dev, [JOY_BUTTON_DPAD_LEFT], JOY_AXIS_LEFT_X, -1.0)
+		_pad(p + "steer_right", dev, [JOY_BUTTON_DPAD_RIGHT], JOY_AXIS_LEFT_X, 1.0)
+		_pad(p + "drift", dev, [JOY_BUTTON_RIGHT_SHOULDER], -1, 0.0)
+		_pad(p + "item", dev, [JOY_BUTTON_B, JOY_BUTTON_LEFT_SHOULDER], -1, 0.0)
+		_pad(p + "nitro", dev, [JOY_BUTTON_Y], -1, 0.0)
+
+
+## Gamepad buttons (and optionally one axis) for a single pad.
+static func _pad(action: String, device: int, buttons: Array, axis: int, value: float) -> void:
+	_ensure(action)
+	for b in buttons:
+		var e := InputEventJoypadButton.new()
+		e.device = device
+		e.button_index = b
+		InputMap.action_add_event(action, e)
+	if axis >= 0:
+		var m := InputEventJoypadMotion.new()
+		m.device = device
+		m.axis = axis
+		m.axis_value = value
+		InputMap.action_add_event(action, m)
 
 
 static func _ensure(action: String) -> void:

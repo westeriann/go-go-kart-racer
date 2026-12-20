@@ -17,27 +17,60 @@ var item_offsets: Array[float] = []
 var pads: Array = []          # [offset, lat_min, lat_max, length]
 var ramp: Array = []          # [offset, lat_min, lat_max, length, height]
 var minimap_points := PackedVector2Array()
-var pad_materials: Array[StandardMaterial3D] = []
-var water_mat: StandardMaterial3D
+var pad_materials: Array[PsxMat] = []
+var water_mat: PsxMat
+var mirror := false
+## Conveyor belts: [offset, length, sideways push in m/s].
+var conveyors: Array = []
+var conveyor_materials: Array[PsxMat] = []
+var hazard_nodes: Array[TrackHazard] = []
+var _spinners: Array[Node3D] = []
+## Set pieces (see TrackFeatures). Patches: [offset, length, lat_min, lat_max, kind].
+var patches: Array = []
+## Gumdrop bumpers: [centre, radius].
+var bumpers: Array = []
+## Boost arches: [offset, lateral].
+var rings: Array = []
+## Materials whose texture slides: [material, uv speed].
+var scrollers: Array = []
+## Things that turn: [node, axis, rad/s].
+var spinners: Array = []
+## Lamps that flicker (haunted tunnel).
+var flickers: Array[Node3D] = []
+## Stretches kept clear of scattered scenery (water, gorge): [offset, length].
+var clear_zones: Array = []
+var _mx := 1.0
 var _rng := RandomNumberGenerator.new()
 
 
-func build(d: Dictionary) -> void:
+## Mirror mode flips the whole layout left to right.
+func build(d: Dictionary, mirrored := false) -> void:
 	data = d
+	mirror = mirrored
+	_mx = -1.0 if mirrored else 1.0
 	_rng.seed = hash(d["name"])
-	_make_curve(d["points"])
+	var pts: Array = []
+	for p: Vector3 in d["points"]:
+		pts.append(Vector3(p.x * _mx, p.y, p.z))
+	_make_curve(pts)
 	for f in d["items"]:
 		item_offsets.append(float(f) * length)
 	for p in d["pads"]:
-		pads.append([float(p[0]) * length, float(p[1]), float(p[2]), 9.0])
+		var l0 := float(p[1]) * _mx
+		var l1 := float(p[2]) * _mx
+		pads.append([float(p[0]) * length, minf(l0, l1), maxf(l0, l1), 9.0])
 	var r: Array = d["ramp"]
-	ramp = [float(r[0]), float(r[1]), float(r[2]), 9.0, 2.0]
+	var r0 := float(r[1]) * _mx
+	var r1 := float(r[2]) * _mx
+	ramp = [float(r[0]), minf(r0, r1), maxf(r0, r1), 9.0, 2.0]
 	_build_surface()
 	_build_walls()
 	_build_ground()
 	_build_start()
 	_build_pads()
 	_build_ramp()
+	_build_hazards()
+	TrackFeatures.build(self)
 	_build_decor()
 	for i in int(length / 8.0):
 		var p := point_at(i * 8.0)
@@ -48,8 +81,76 @@ func build(d: Dictionary) -> void:
 func _process(delta: float) -> void:
 	for m in pad_materials:
 		m.uv1_offset.y -= delta * 1.6
+	for i in conveyor_materials.size():
+		conveyor_materials[i].uv1_offset.y -= delta * absf(float(conveyors[i][2])) * 0.3
 	if water_mat:
 		water_mat.uv1_offset += Vector3(delta * 0.01, delta * 0.004, 0)
+	for s in _spinners:
+		s.rotate_object_local(Vector3.FORWARD, delta * 0.25)
+	for s: Array in scrollers:
+		(s[0] as PsxMat).uv1_offset += (s[1] as Vector3) * delta
+	for s: Array in spinners:
+		(s[0] as Node3D).rotate(s[1], float(s[2]) * delta)
+	for l in flickers:
+		if _rng.randf() < 0.04:
+			l.visible = not l.visible or _rng.randf() < 0.5
+
+
+## +1 normally, -1 in mirror mode (for lateral positions written in track data).
+func mirror_sign() -> float:
+	return _mx
+
+
+## The special surface under a spot: ice, sand, mud, caramel, or an empty string.
+func surface_at(o: float, lat: float) -> String:
+	for p: Array in patches:
+		var d := wrap_delta(o - float(p[0]))
+		if d >= 0.0 and d <= float(p[1]) and lat >= float(p[2]) - 0.5 and lat <= float(p[3]) + 0.5:
+			return String(p[4])
+	return ""
+
+
+func in_clear_zone(o: float) -> bool:
+	for z: Array in clear_zones:
+		var d := wrap_delta(o - float(z[0]))
+		if d >= 0.0 and d <= float(z[1]):
+			return true
+	return false
+
+
+func _build_hazards() -> void:
+	var i := 0
+	for h: Array in data.get("hazards", []):
+		if h[0] == "conveyor":
+			var o := float(h[1]) * length
+			var len_m := float(h[2])
+			var push := float(h[3]) * _mx
+			conveyors.append([o, len_m, push])
+			var m := Retro.two_sided(Retro.unshaded(Color.WHITE, Retro.chevron(Color(0.95, 0.35, 0.6), Color(1.0, 0.95, 0.98)), Vector3(1, 4, 1)))
+			conveyor_materials.append(m)
+			var a := -ROAD_HALF if push > 0.0 else ROAD_HALF
+			_quad_on_track(o, len_m, a, -a, 0.035, m, 3.5)
+			# Yellow-black edges so the belt reads from a distance.
+			var edge := Retro.two_sided(Retro.unshaded(Color.WHITE, Retro.hazard(), Vector3(1, 1, 1)))
+			_quad_on_track(o - 1.0, 1.0, -ROAD_HALF, ROAD_HALF, 0.04, edge, 1.0)
+			_quad_on_track(o + len_m, 1.0, -ROAD_HALF, ROAD_HALF, 0.04, edge, 1.0)
+		else:
+			var hz := TrackHazard.new()
+			add_child(hz)
+			hz.setup(self, h[0], float(h[1]), i * 1.7)
+			hazard_nodes.append(hz)
+		i += 1
+
+
+## Sideways push from a conveyor belt at this spot (m/s along right_at), or 0.
+func conveyor_push(o: float, lat: float) -> float:
+	if absf(lat) > ROAD_HALF:
+		return 0.0
+	for c: Array in conveyors:
+		var d := wrap_delta(o - float(c[0]))
+		if d >= 0.0 and d <= float(c[1]):
+			return float(c[2])
+	return 0.0
 
 
 # ---------------------------------------------------------------- queries
@@ -122,7 +223,14 @@ func _build_surface() -> void:
 	var lats := [-EDGE, -(ROAD_HALF + CURB), -ROAD_HALF, ROAD_HALF, ROAD_HALF + CURB, EDGE]
 	var grass := Retro.mat(Color.WHITE, Retro.noise_tex(data["grass"], 0.06, 32, 3))
 	var curb_m := Retro.mat(Color.WHITE, Retro.stripes(data["wall_a"], Color(0.95, 0.95, 0.95)))
-	var road := Retro.mat(Color.WHITE, Retro.asphalt(data["road"]))
+	var road: PsxMat
+	match String(data["theme"]):
+		"night": road = Retro.mat(Color.WHITE, Retro.dirt_tex(Color(0.42, 0.34, 0.4)), Vector3(2, 2, 1))
+		"snow": road = Retro.mat(Color.WHITE, Retro.snow_road_tex())
+		"candy": road = Retro.mat(Color.WHITE, Retro.swirl_tex(Color(0.98, 0.78, 0.86), Color(0.95, 0.66, 0.78)), Vector3(3, 3, 1))
+		"neon": road = Retro.mat(Color.WHITE, Retro.neon_grid_tex(Color(0.2, 0.9, 1.0)), Vector3(3, 3, 1))
+		"haunted": road = Retro.mat(Color.WHITE, Retro.cobble_tex(Color(0.5, 0.48, 0.52)), Vector3(4, 4, 1))
+		_: road = Retro.mat(Color.WHITE, Retro.asphalt(data["road"]))
 	var mats := [grass, curb_m, road, curb_m, grass]
 	var vscale := [1.0 / 6.0, 1.0 / 2.4, 1.0 / 14.0, 1.0 / 2.4, 1.0 / 6.0]
 	var n := int(ceil(length / STEP))
@@ -264,8 +372,9 @@ func _build_ground() -> void:
 	var g := MeshInstance3D.new()
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(2400, 2400)
-	pm.subdivide_width = 24
-	pm.subdivide_depth = 24
+	# Subdivided so per-vertex lighting and fog stay smooth across the big ground plane.
+	pm.subdivide_width = 96
+	pm.subdivide_depth = 96
 	g.mesh = pm
 	g.material_override = Retro.mat(Color.WHITE, Retro.noise_tex(data["ground"], 0.05, 32, 5), Vector3(300, 300, 1))
 	g.position = Vector3(center.x, -0.4, center.z)
@@ -279,7 +388,7 @@ func _build_ground() -> void:
 		water_mat.emission_enabled = true
 		water_mat.emission = Color(0.05, 0.2, 0.35)
 		w.material_override = water_mat
-		w.position = Vector3(-1350, -0.3, 0)
+		w.position = Vector3(-1350 * _mx, -0.3, 0)
 		add_child(w)
 
 
@@ -327,7 +436,7 @@ func _build_start() -> void:
 	add_child(banner)
 	for face: float in [1.0, -1.0]:
 		var l := Label3D.new()
-		l.text = "POCKET ROCKET RALLY"
+		l.text = "GO GO KART RACER!"
 		l.font = Retro.font()
 		l.font_size = 120
 		l.pixel_size = 0.01
@@ -440,9 +549,9 @@ func _scatter(parts: Array, count: int, near: float, far: float, smin: float, sm
 		var lat := side * (EDGE + near + _rng.randf() * (far - near))
 		var p := point_at(o) + right_at(o) * lat
 		p.y = -0.4
-		if dist_to_track(p) < EDGE + near * 0.7:
+		if dist_to_track(p) < EDGE + near * 0.7 or in_clear_zone(o):
 			continue
-		if data["theme"] == "beach" and p.x < -140.0:
+		if data["theme"] == "beach" and p.x * _mx < -140.0:
 			continue
 		var s := _rng.randf_range(smin, smax)
 		xforms.append(Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3.ONE * s), p))
@@ -484,54 +593,294 @@ func _ball(r: float, hgt: float, seg := 7, rings := 3) -> SphereMesh:
 
 
 func _build_decor() -> void:
-	var night: bool = data["night"]
-	var lamp_head := Retro.glow(Color(1.0, 0.85, 0.5) if not night else Color(0.6, 0.85, 1.0), 3.0 if night else 1.2)
-	var pole_m := Retro.mat(Color(0.3, 0.3, 0.35))
-	# Lamp posts just outside both walls.
+	match String(data["theme"]):
+		"night": _decor_night()
+		"snow": _decor_snow()
+		"candy": _decor_candy()
+		"neon": _decor_neon()
+		"haunted": _decor_haunted()
+		"arena": _decor_arena()
+		_: _decor_beach()
+	if data["theme"] != "arena":
+		_build_billboards()
+	_build_grandstand()
+
+
+## Lamp posts just outside both walls.
+func _lamps(c: Color, energy: float, spacing: float) -> void:
+	var lamp_head := Retro.glow(c, energy)
+	var pole_m := Retro.mat(Color(0.3, 0.3, 0.35), null, Vector3.ONE, true)
 	var lamps: Array[Transform3D] = []
 	var o := 0.0
 	while o < length:
 		for side: float in [-1.0, 1.0]:
 			var p := point_at(o) + right_at(o) * side * (EDGE + 1.4)
 			lamps.append(Transform3D(Basis(), Vector3(p.x, p.y - 0.4, p.z)))
-		o += 36.0 if night else 70.0
+		o += spacing
 	_multimesh([
 		_mesh_part(_cyl(0.12, 0.16, 6.0), pole_m, Transform3D(Basis(), Vector3(0, 3.0, 0))),
 		_mesh_part(_ball(0.45, 0.9, 6, 3), lamp_head, Transform3D(Basis(), Vector3(0, 6.2, 0))),
 	], lamps)
-	if night:
-		var trunk := Retro.mat(Color(0.25, 0.18, 0.15))
-		var pine := Retro.mat(Color(0.12, 0.32, 0.3))
+
+
+func _pines(count: int, needles: Color, snowy: bool) -> void:
+	var trunk := Retro.mat(Color.WHITE, Retro.bark_tex(Color(0.3, 0.2, 0.15)), Vector3(2, 2, 1))
+	var pine := Retro.mat(Color.WHITE, Retro.leaf_tex(needles), Vector3(3, 3, 1))
+	var parts := [
+		_mesh_part(_cyl(0.25, 0.35, 2.0), trunk, Transform3D(Basis(), Vector3(0, 1.0, 0))),
+		_mesh_part(_cyl(0.0, 2.4, 6.0), pine, Transform3D(Basis(), Vector3(0, 4.6, 0))),
+		_mesh_part(_cyl(0.0, 1.8, 4.0), pine, Transform3D(Basis(), Vector3(0, 7.0, 0))),
+	]
+	if snowy:
+		var snow := Retro.mat(Color(0.95, 0.97, 1.0))
+		parts.append(_mesh_part(_cyl(0.0, 1.0, 1.7), snow, Transform3D(Basis(), Vector3(0, 8.3, 0))))
+		parts.append(_mesh_part(_cyl(1.7, 2.5, 0.35), snow, Transform3D(Basis(), Vector3(0, 2.2, 0))))
+	_scatter(parts, count, 4.0, 90.0, 0.7, 1.4)
+
+
+func _decor_beach() -> void:
+	_lamps(Color(1.0, 0.85, 0.5), 1.2, 70.0)
+	var trunk := Retro.mat(Color.WHITE, Retro.bark_tex(Color(0.58, 0.4, 0.24)), Vector3(1, 3, 1))
+	var leaf := Retro.mat(Color.WHITE, Retro.leaf_tex(Color(0.25, 0.62, 0.25)), Vector3(3, 2, 1))
+	_scatter([
+		_mesh_part(_cyl(0.22, 0.38, 7.0), trunk, Transform3D(Basis(Vector3.FORWARD, 0.12), Vector3(0.3, 3.5, 0))),
+		_mesh_part(_ball(2.6, 1.6, 7, 3), leaf, Transform3D(Basis(), Vector3(0.75, 7.2, 0))),
+	], 160, 4.0, 80.0, 0.8, 1.3)
+	var umb_a := Retro.two_sided(Retro.mat(Color.WHITE, Retro.swirl_tex(Color(1.0, 0.3, 0.35), Color(1, 1, 1)), Vector3(4, 1, 1)))
+	var umb_b := Retro.two_sided(Retro.mat(Color.WHITE, Retro.swirl_tex(Color(0.2, 0.6, 1.0), Color(1, 1, 1)), Vector3(4, 1, 1)))
+	var pole := Retro.mat(Color(0.95, 0.95, 0.95))
+	for um in [umb_a, umb_b]:
 		_scatter([
-			_mesh_part(_cyl(0.25, 0.35, 2.0), trunk, Transform3D(Basis(), Vector3(0, 1.0, 0))),
-			_mesh_part(_cyl(0.0, 2.4, 6.0), pine, Transform3D(Basis(), Vector3(0, 4.6, 0))),
-			_mesh_part(_cyl(0.0, 1.8, 4.0), pine, Transform3D(Basis(), Vector3(0, 7.0, 0))),
-		], 260, 4.0, 90.0, 0.7, 1.4)
-		var crystal_a := Retro.glow(Color(0.3, 0.95, 1.0), 2.5)
-		var crystal_b := Retro.glow(Color(1.0, 0.35, 0.9), 2.5)
-		_scatter([_mesh_part(_cyl(0.0, 0.9, 3.5, 4), crystal_a, Transform3D(Basis(Vector3.FORWARD, 0.25), Vector3(0, 1.4, 0)))], 50, 3.0, 40.0, 0.6, 1.6)
-		_scatter([_mesh_part(_cyl(0.0, 0.7, 2.6, 4), crystal_b, Transform3D(Basis(Vector3.RIGHT, -0.3), Vector3(0, 1.0, 0)))], 50, 3.0, 40.0, 0.6, 1.6)
-		_ring_of_cliffs(Color(0.2, 0.16, 0.3), 260.0, 50, 40.0, 110.0)
-	else:
-		var trunk := Retro.mat(Color(0.55, 0.38, 0.22))
-		var leaf := Retro.mat(Color(0.25, 0.65, 0.25))
+			_mesh_part(_cyl(0.05, 0.05, 2.4), pole, Transform3D(Basis(), Vector3(0, 1.2, 0))),
+			_mesh_part(_cyl(0.0, 1.6, 0.7, 8), um, Transform3D(Basis(), Vector3(0, 2.5, 0))),
+		], 30, 3.0, 50.0, 0.9, 1.2)
+	var rock := Retro.mat(Color.WHITE, Retro.rock_tex(Color(0.62, 0.56, 0.5)), Vector3(2, 2, 1))
+	_scatter([_mesh_part(_ball(1.5, 1.8, 5, 3), rock, Transform3D(Basis(), Vector3(0, 0.3, 0)))], 70, 3.0, 70.0, 0.6, 2.2)
+	_ring_of_cliffs(Color(0.5, 0.58, 0.38), 320.0, 36, 30.0, 70.0)
+
+
+func _decor_night() -> void:
+	_lamps(Color(0.6, 0.85, 1.0), 3.0, 36.0)
+	_pines(260, Color(0.12, 0.32, 0.3), false)
+	var crystal_a := Retro.glow(Color(0.3, 0.95, 1.0), 2.5)
+	var crystal_b := Retro.glow(Color(1.0, 0.35, 0.9), 2.5)
+	_scatter([_mesh_part(_cyl(0.0, 0.9, 3.5, 4), crystal_a, Transform3D(Basis(Vector3.FORWARD, 0.25), Vector3(0, 1.4, 0)))], 50, 3.0, 40.0, 0.6, 1.6)
+	_scatter([_mesh_part(_cyl(0.0, 0.7, 2.6, 4), crystal_b, Transform3D(Basis(Vector3.RIGHT, -0.3), Vector3(0, 1.0, 0)))], 50, 3.0, 40.0, 0.6, 1.6)
+	_ring_of_cliffs(Color(0.24, 0.19, 0.34), 260.0, 50, 40.0, 110.0)
+
+
+func _decor_snow() -> void:
+	_pines(240, Color(0.1, 0.3, 0.22), true)
+	var rock := Retro.mat(Color.WHITE, Retro.rock_tex(Color(0.5, 0.52, 0.58)), Vector3(2, 2, 1))
+	var cap := Retro.mat(Color(0.95, 0.97, 1.0))
+	_scatter([
+		_mesh_part(_ball(1.6, 1.8, 5, 3), rock, Transform3D(Basis(), Vector3(0, 0.3, 0))),
+		_mesh_part(_ball(1.3, 0.8, 5, 2), cap, Transform3D(Basis(), Vector3(0, 1.05, 0))),
+	], 60, 3.0, 60.0, 0.7, 2.0)
+	# Snowmen with coal buttons and carrot noses, watching the race.
+	var snow := Retro.mat(Color(0.96, 0.97, 1.0))
+	var coal := Retro.mat(Color(0.1, 0.1, 0.12))
+	var carrot := Retro.mat(Color(1.0, 0.5, 0.1))
+	_scatter([
+		_mesh_part(_ball(0.9, 1.8, 7, 4), snow, Transform3D(Basis(), Vector3(0, 0.6, 0))),
+		_mesh_part(_ball(0.65, 1.3, 7, 4), snow, Transform3D(Basis(), Vector3(0, 1.85, 0))),
+		_mesh_part(_ball(0.45, 0.9, 6, 3), snow, Transform3D(Basis(), Vector3(0, 2.8, 0))),
+		_mesh_part(_cyl(0.0, 0.08, 0.45, 4), carrot, Transform3D(Basis(Vector3.RIGHT, PI / 2), Vector3(0, 2.8, -0.6))),
+		_mesh_part(_cyl(0.32, 0.32, 0.5, 6), coal, Transform3D(Basis(), Vector3(0, 3.35, 0))),
+	], 14, 2.0, 14.0, 0.9, 1.1)
+	# Log cabins with snowy roofs.
+	var wood := Retro.mat(Color.WHITE, Retro.bark_tex(Color(0.5, 0.32, 0.18)), Vector3(4, 1, 1))
+	_scatter([
+		_mesh_part(_box_mesh(Vector3(7, 4, 6)), wood, Transform3D(Basis(), Vector3(0, 2.0, 0))),
+		_mesh_part(_cyl(0.0, 4.8, 7.4, 3), cap, Transform3D(Basis(Vector3.RIGHT, PI / 2) * Basis(Vector3.UP, PI), Vector3(0, 5.2, 0)).scaled_local(Vector3(1.0, 1.0, 0.55))),
+	], 6, 18.0, 60.0, 0.9, 1.1)
+	_ring_of_cliffs(Color(0.86, 0.9, 0.97), 300.0, 44, 60.0, 150.0)
+
+
+func _decor_candy() -> void:
+	var stick := Retro.mat(Color(0.98, 0.98, 0.95))
+	var swirls := [[Color(1.0, 0.3, 0.55), Color(1, 1, 1)], [Color(0.4, 0.8, 1.0), Color(1, 1, 0.7)], [Color(0.6, 1.0, 0.4), Color(1.0, 0.6, 0.9)]]
+	for sw: Array in swirls:
+		var disc := Retro.mat(Color.WHITE, Retro.swirl_tex(sw[0], sw[1]), Vector3(3, 3, 1), true)
 		_scatter([
-			_mesh_part(_cyl(0.22, 0.38, 7.0), trunk, Transform3D(Basis(Vector3.FORWARD, 0.12), Vector3(0.3, 3.5, 0))),
-			_mesh_part(_ball(2.6, 1.6, 7, 3), leaf, Transform3D(Basis(), Vector3(0.75, 7.2, 0))),
-		], 160, 4.0, 80.0, 0.8, 1.3)
-		var umb_a := Retro.two_sided(Retro.mat(Color(1.0, 0.3, 0.35)))
-		var umb_b := Retro.two_sided(Retro.mat(Color(0.2, 0.6, 1.0)))
-		var pole := Retro.mat(Color(0.95, 0.95, 0.95))
-		for um in [umb_a, umb_b]:
-			_scatter([
-				_mesh_part(_cyl(0.05, 0.05, 2.4), pole, Transform3D(Basis(), Vector3(0, 1.2, 0))),
-				_mesh_part(_cyl(0.0, 1.6, 0.7, 8), um, Transform3D(Basis(), Vector3(0, 2.5, 0))),
-			], 30, 3.0, 50.0, 0.9, 1.2)
-		var rock := Retro.mat(Color(0.6, 0.55, 0.5))
-		_scatter([_mesh_part(_ball(1.5, 1.8, 5, 3), rock, Transform3D(Basis(), Vector3(0, 0.3, 0)))], 70, 3.0, 70.0, 0.6, 2.2)
-		_ring_of_cliffs(Color(0.45, 0.55, 0.35), 320.0, 36, 30.0, 70.0)
-	_build_billboards()
-	_build_grandstand()
+			_mesh_part(_cyl(0.12, 0.12, 5.0), stick, Transform3D(Basis(), Vector3(0, 2.5, 0))),
+			_mesh_part(_cyl(2.2, 2.2, 0.45, 10), disc, Transform3D(Basis(Vector3.RIGHT, PI / 2), Vector3(0, 6.2, 0))),
+		], 26, 4.0, 60.0, 0.8, 1.5)
+	for col: Color in [Color(1.0, 0.25, 0.3), Color(0.3, 0.85, 0.35), Color(1.0, 0.85, 0.2), Color(0.55, 0.35, 1.0)]:
+		var gum := Retro.mat(col, null, Vector3.ONE, true)
+		_scatter([_mesh_part(_ball(1.4, 1.6, 7, 3), gum, Transform3D(Basis(), Vector3(0, 0.3, 0)))], 30, 2.0, 50.0, 0.6, 1.6)
+	var cane := Retro.mat(Color.WHITE, Retro.swirl_tex(Color(0.95, 0.1, 0.15), Color(1, 1, 1)), Vector3(2, 6, 1), true)
+	_scatter([_mesh_part(_cyl(0.3, 0.3, 9.0, 6), cane, Transform3D(Basis(), Vector3(0, 4.5, 0)))], 40, 2.0, 30.0, 0.8, 1.3)
+	# The factory: pink brick halls with chimneys.
+	var brick := Retro.mat(Color.WHITE, Retro.brick_tex(Color(0.95, 0.55, 0.7), Color(1.0, 0.9, 0.95)), Vector3(4, 2, 1))
+	var chimney := Retro.mat(Color.WHITE, Retro.swirl_tex(Color(0.5, 0.3, 0.2), Color(0.95, 0.85, 0.7)), Vector3(1, 4, 1))
+	_scatter([
+		_mesh_part(_box_mesh(Vector3(24, 12, 16)), brick, Transform3D(Basis(), Vector3(0, 6.0, 0))),
+		_mesh_part(_cyl(1.2, 1.6, 10.0, 6), chimney, Transform3D(Basis(), Vector3(6, 17.0, 3))),
+		_mesh_part(_cyl(1.0, 1.4, 8.0, 6), chimney, Transform3D(Basis(), Vector3(-7, 16.0, -4))),
+	], 7, 30.0, 90.0, 0.9, 1.2)
+	_ring_of_cliffs(Color(0.45, 0.27, 0.18), 300.0, 40, 30.0, 80.0)
+
+
+func _decor_neon() -> void:
+	_lamps(Color(1.0, 0.35, 0.85), 3.0, 32.0)
+	# City blocks: dark towers with lit windows, then neon bars hung on them.
+	var lit := [Color(1.0, 0.85, 0.45), Color(0.45, 0.9, 1.0), Color(1.0, 0.45, 0.8)]
+	for i in 3:
+		var m := Retro.unshaded(Color.WHITE, Retro.windows_tex(Color(0.07, 0.07, 0.12), lit[i], 10 + i), Vector3(2, 6, 1))
+		_scatter_boxes(m, 40, 8.0, 70.0, Vector2(10, 22), Vector2(18, 70))
+	for col: Color in [Color(1.0, 0.15, 0.6), Color(0.1, 0.9, 1.0), Color(0.6, 1.0, 0.2)]:
+		var neon := Retro.glow(col, 2.6)
+		_scatter([_mesh_part(_box_mesh(Vector3(6.0, 0.5, 0.5)), neon, Transform3D(Basis(), Vector3(0, 9.0, 0)))], 24, 3.0, 12.0, 0.8, 1.6)
+	var skyline := Retro.unshaded(Color.WHITE, Retro.windows_tex(Color(0.05, 0.04, 0.1), Color(0.9, 0.5, 1.0), 20), Vector3(4, 12, 1))
+	_ring_of_towers(skyline, 340.0, 48, 60.0, 160.0)
+
+
+func _decor_haunted() -> void:
+	_lamps(Color(1.0, 0.55, 0.15), 2.2, 40.0)
+	var bark := Retro.mat(Color.WHITE, Retro.bark_tex(Color(0.2, 0.16, 0.16)), Vector3(1, 3, 1))
+	_scatter([
+		_mesh_part(_cyl(0.2, 0.45, 7.0, 5), bark, Transform3D(Basis(), Vector3(0, 3.5, 0))),
+		_mesh_part(_cyl(0.03, 0.18, 3.2, 4), bark, Transform3D(Basis(Vector3.FORWARD, 0.9), Vector3(1.0, 5.5, 0))),
+		_mesh_part(_cyl(0.03, 0.15, 2.6, 4), bark, Transform3D(Basis(Vector3.FORWARD, -0.8), Vector3(-0.9, 4.8, 0.2))),
+		_mesh_part(_cyl(0.03, 0.12, 2.2, 4), bark, Transform3D(Basis(Vector3.RIGHT, 0.7), Vector3(0, 6.4, 0.8))),
+	], 150, 4.0, 80.0, 0.8, 1.4)
+	var stone := Retro.mat(Color.WHITE, Retro.rock_tex(Color(0.5, 0.5, 0.55), 12), Vector3(1, 1, 1))
+	_scatter([
+		_mesh_part(_box_mesh(Vector3(1.2, 1.6, 0.35)), stone, Transform3D(Basis(), Vector3(0, 0.6, 0))),
+		_mesh_part(_cyl(0.6, 0.6, 0.35, 6), stone, Transform3D(Basis(Vector3.RIGHT, PI / 2), Vector3(0, 1.4, 0))),
+	], 90, 2.0, 30.0, 0.8, 1.2)
+	var pumpkin := Retro.mat(Color(1.0, 0.48, 0.08), null, Vector3.ONE, true)
+	var face := Retro.glow(Color(1.0, 0.85, 0.2), 2.5)
+	_scatter([
+		_mesh_part(_ball(0.7, 1.0, 8, 3), pumpkin, Transform3D(Basis(), Vector3(0, 0.1, 0))),
+		_mesh_part(_box_mesh(Vector3(0.5, 0.18, 0.1)), face, Transform3D(Basis(), Vector3(0, 0.15, -0.66))),
+		_mesh_part(_cyl(0.06, 0.08, 0.3, 4), Retro.mat(Color(0.3, 0.5, 0.15)), Transform3D(Basis(), Vector3(0, 0.65, 0))),
+	], 50, 1.5, 14.0, 0.9, 1.6)
+	_ferris_wheel()
+	_ring_of_cliffs(Color(0.25, 0.17, 0.3), 280.0, 44, 40.0, 100.0)
+
+
+## A big slowly turning wheel with glowing cars, off to one side of the start.
+func _ferris_wheel() -> void:
+	var o := length * 0.5
+	var p := point_at(o) + right_at(o) * (EDGE + 45.0) * _mx
+	var root := Node3D.new()
+	root.position = Vector3(p.x, p.y + 26.0, p.z)
+	root.basis = basis_at(o)
+	add_child(root)
+	var frame_m := Retro.mat(Color(0.35, 0.3, 0.4), null, Vector3.ONE, true)
+	for sx: float in [-1.0, 1.0]:
+		var leg := MeshInstance3D.new()
+		leg.mesh = _box_mesh(Vector3(0.8, 30.0, 0.8))
+		leg.material_override = frame_m
+		leg.position = Vector3(sx * 8.0, -12.0, 0.0)
+		leg.rotation.z = sx * 0.28
+		root.add_child(leg)
+	var wheel := Node3D.new()
+	root.add_child(wheel)
+	_spinners.append(wheel)
+	var car_cols := [Color(1.0, 0.5, 0.1), Color(0.6, 0.2, 1.0), Color(0.2, 1.0, 0.5)]
+	for i in 16:
+		var a := TAU * i / 16.0
+		var spoke := MeshInstance3D.new()
+		spoke.mesh = _box_mesh(Vector3(0.3, 20.0, 0.3))
+		spoke.material_override = frame_m
+		spoke.rotation.z = a
+		spoke.position = Vector3(-sin(a), cos(a), 0.0) * 10.0
+		wheel.add_child(spoke)
+		var car := MeshInstance3D.new()
+		car.mesh = _box_mesh(Vector3(1.8, 1.8, 1.8))
+		car.material_override = Retro.glow(car_cols[i % 3], 1.6)
+		car.position = Vector3(cos(a), sin(a), 0.0) * 20.0
+		wheel.add_child(car)
+
+
+func _decor_arena() -> void:
+	# Stadium: a tall wall ring with the crowd on top and floodlight towers.
+	var center := Vector3.ZERO
+	for p: Vector3 in curve.get_baked_points():
+		center += p
+	center /= curve.get_baked_points().size()
+	var wall := Retro.mat(Color.WHITE, Retro.brick_tex(Color(0.25, 0.28, 0.45), Color(0.15, 0.16, 0.25)), Vector3(8, 2, 1))
+	var xf: Array[Transform3D] = []
+	var crowd: Array[Transform3D] = []
+	var cols: Array[Color] = []
+	var segs := 40
+	for i in segs:
+		var a := TAU * i / segs
+		var pos := center + Vector3(cos(a) * 92.0, 6.0, sin(a) * 78.0)
+		xf.append(Transform3D(Basis(Vector3.UP, -a + PI / 2), pos))
+		for row in 3:
+			for j in 5:
+				var aa := a + (j - 2) * TAU / segs / 5.0
+				crowd.append(Transform3D(Basis(Vector3.UP, -aa + PI / 2), center + Vector3(cos(aa) * (94.0 + row * 2.0), 12.5 + row * 1.2, sin(aa) * (80.0 + row * 2.0))))
+				cols.append(Color.from_hsv(_rng.randf(), 0.7, 0.95))
+	_multimesh([_mesh_part(_box_mesh(Vector3(15.0, 12.0, 2.0)), wall, Transform3D())], xf)
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = _box_mesh(Vector3(0.6, 1.0, 0.6))
+	mm.instance_count = crowd.size()
+	for i in crowd.size():
+		mm.set_instance_transform(i, crowd[i])
+		mm.set_instance_color(i, cols[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	var crowd_m := Retro.mat(Color.WHITE)
+	crowd_m.vertex_color_use_as_albedo = true
+	mmi.material_override = crowd_m
+	add_child(mmi)
+	var towers: Array[Transform3D] = []
+	for a: float in [0.6, 2.5, 3.8, 5.6]:
+		towers.append(Transform3D(Basis(), center + Vector3(cos(a) * 86.0, 0.0, sin(a) * 72.0)))
+	_multimesh([
+		_mesh_part(_box_mesh(Vector3(1.0, 30.0, 1.0)), Retro.mat(Color(0.6, 0.6, 0.65)), Transform3D(Basis(), Vector3(0, 15.0, 0))),
+		_mesh_part(_box_mesh(Vector3(6.0, 3.0, 1.0)), Retro.glow(Color(1.0, 0.97, 0.85), 2.0), Transform3D(Basis(), Vector3(0, 31.0, 0))),
+	], towers)
+	var tyre := Retro.mat(Color(0.12, 0.12, 0.13))
+	_scatter([_mesh_part(_cyl(0.7, 0.7, 1.5, 8), tyre, Transform3D(Basis(), Vector3(0, 0.35, 0)))], 30, 1.0, 10.0, 0.9, 1.1)
+
+
+func _box_mesh(size: Vector3) -> BoxMesh:
+	var b := BoxMesh.new()
+	b.size = size
+	return b
+
+
+## Boxes of random width and height beside the track (city blocks).
+func _scatter_boxes(m: Material, count: int, near: float, far: float, w: Vector2, h: Vector2) -> void:
+	var xforms: Array[Transform3D] = []
+	var tries := 0
+	while xforms.size() < count and tries < count * 25:
+		tries += 1
+		var o := _rng.randf() * length
+		var side := -1.0 if _rng.randf() < 0.5 else 1.0
+		var ww := _rng.randf_range(w.x, w.y)
+		var lat := side * (EDGE + near + ww * 0.5 + _rng.randf() * (far - near))
+		var p := point_at(o) + right_at(o) * lat
+		if dist_to_track(p) < EDGE + near + ww * 0.5 or in_clear_zone(o):
+			continue
+		var hh := _rng.randf_range(h.x, h.y)
+		xforms.append(Transform3D(basis_at(o).scaled(Vector3(ww, hh, ww)), Vector3(p.x, -0.4 + hh * 0.5, p.z)))
+	_multimesh([_mesh_part(_box_mesh(Vector3.ONE), m, Transform3D())], xforms)
+
+
+func _ring_of_towers(m: Material, radius: float, count: int, hmin: float, hmax: float) -> void:
+	var center := Vector3.ZERO
+	var pts: Array = data["points"]
+	for p in pts:
+		center += p
+	center /= pts.size()
+	center.x *= _mx
+	var xf: Array[Transform3D] = []
+	for i in count:
+		var a := TAU * i / count + _rng.randf() * 0.08
+		var p := center + Vector3(cos(a), 0, sin(a)) * (radius + _rng.randf() * 60.0)
+		var h := _rng.randf_range(hmin, hmax)
+		var w := _rng.randf_range(20.0, 40.0)
+		xf.append(Transform3D(Basis(Vector3.UP, -a).scaled(Vector3(w, h, w)), Vector3(p.x, -0.4 + h * 0.5, p.z)))
+	_multimesh([_mesh_part(_box_mesh(Vector3.ONE), m, Transform3D())], xf)
 
 
 func _ring_of_cliffs(c: Color, radius: float, count: int, hmin: float, hmax: float) -> void:
@@ -540,18 +889,18 @@ func _ring_of_cliffs(c: Color, radius: float, count: int, hmin: float, hmax: flo
 	for p in pts:
 		center += p
 	center /= pts.size()
-	var m := Retro.mat(c)
+	center.x *= _mx
+	var m := Retro.mat(Color.WHITE, Retro.rock_tex(c, 17), Vector3(6, 4, 1))
 	var xf: Array[Transform3D] = []
 	for i in count:
 		var a := TAU * i / count + _rng.randf() * 0.1
 		var p := center + Vector3(cos(a), 0, sin(a)) * (radius + _rng.randf() * 80.0)
-		if data["theme"] == "beach" and p.x < -150.0:
+		if data["theme"] == "beach" and p.x * _mx < -150.0:
 			continue
 		var h := _rng.randf_range(hmin, hmax)
 		var w := _rng.randf_range(35.0, 70.0)
 		xf.append(Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3(w, h, w)), Vector3(p.x, -0.4 + h * 0.5, p.z)))
 	_multimesh([_mesh_part(_cyl(0.25, 1.0, 1.0, 6), m, Transform3D())], xf)
-
 
 func _build_billboards() -> void:
 	var brands := ["TURBO SODA", "GUMBALL CO.", "ZOOM JUICE", "MEGA BYTES", "SKYLINE FM"]

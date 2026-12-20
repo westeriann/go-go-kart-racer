@@ -7,8 +7,17 @@ var failed := 0
 
 func _initialize() -> void:
 	GameInput.setup()
+	# Never read or write the player's real settings file.
+	Settings.path = "user://test_settings.cfg"
+	Settings._loaded = true
+	# Nor the player's memory card.
+	SaveData.path = "user://test_memcard.cfg"
+	SaveData.reset()
 	await process_frame
-	for t: String in ["test_track_geometry", "test_item_weights", "test_characters", "test_drift_boost", "test_lap_logic"]:
+	for t: String in ["test_track_geometry", "test_mirror_and_hazards", "test_track_features", "test_announcer", "test_item_weights", "test_characters",
+			"test_drift_boost", "test_lap_logic", "test_settings_file", "test_save_and_unlocks", "test_tagline", "test_menu_screens",
+			"test_custom_kart", "test_intro", "test_new_items", "test_split_screen", "test_demo_and_attract",
+			"test_time_trial", "test_battle", "test_grand_prix"]:
 		if await call(t) != true:
 			failed += 1
 			push_error("FAIL %s: did not finish" % t)
@@ -28,6 +37,189 @@ func check(cond: bool, label: String) -> void:
 		failed += 1
 		push_error("FAIL " + label)
 		print("  FAIL ", label)
+
+
+func test_settings_file() -> bool:
+	Settings.master = 30
+	Settings.laps = 5
+	Settings.chatter = false
+	Settings.paint = 4
+	Settings.number = 42
+	Settings.save()
+	Settings.master = 80
+	Settings.laps = 3
+	Settings.chatter = true
+	Settings.paint = 0
+	Settings.number = 7
+	Settings.load_file()
+	check(Settings.master == 30 and Settings.laps == 5 and not Settings.chatter, "settings survive a save and load")
+	check(Settings.paint == 4 and Settings.number == 42, "kart customization survives a save and load")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Settings.path))
+	_reset_settings()
+	return true
+
+
+func _reset_settings() -> void:
+	Settings.master = 80
+	Settings.music = 70
+	Settings.effects = 90
+	Settings.laps = 3
+	Settings.difficulty = 1
+	Settings.chatter = true
+	Settings.shake = true
+	Settings.racer = 0
+	Settings.track = 0
+	Settings.paint = 0
+	Settings.trim = 0
+	Settings.number = 7
+
+
+## True when a parent clips this control, like the tagline ticker's long text strip.
+func _clipped(c: Control) -> bool:
+	var p := c.get_parent()
+	while p is Control:
+		if (p as Control).clip_contents:
+			return true
+		p = p.get_parent()
+	return false
+
+
+## The title tagline never wraps and never gets cut off: short lines type out and hold,
+## long ones roll left until their last character is inside the strip, then move on.
+func test_tagline() -> bool:
+	var tl := Tagline.new(346.0)
+	root.add_child(tl)
+	await _frames(2)
+	var longest := 0
+	var longest_w := 0.0
+	var count := Tagline.TIPS.size() + Tagline.JOKES.size() + GameData.RACERS.size()
+	for i in count:
+		tl.show_line(i)
+		if tl._text_w > longest_w:
+			longest_w = tl._text_w
+			longest = i
+	check(longest_w > tl._view_w() * 1.5, "tagline: some lines are much longer than the strip (%.0f vs %.0f px)" % [longest_w, tl._view_w()])
+	check(tl._clip.clip_contents and tl._text.autowrap_mode == TextServer.AUTOWRAP_OFF, "tagline: one line, clipped, never wraps")
+	check(tl.size.y <= 26.0, "tagline: strip stays one line tall (%.0f px)" % tl.size.y)
+	# Play the longest line through and watch it roll to its end.
+	tl.set_process(false)
+	tl.show_line(longest)
+	var text := tl.current_text()
+	var phases := {}
+	var end_in_view := false
+	var sim := 0.0
+	while tl.current_text() == text and sim < 60.0:
+		tl._process(1.0 / 60.0)
+		sim += 1.0 / 60.0
+		phases[tl._phase] = true
+		if tl._phase == Tagline.END:
+			end_in_view = tl._text.position.x + tl._text_w <= tl._view_w() + 1.0
+	check(phases.has(Tagline.READING) and phases.has(Tagline.ROLLING) and phases.has(Tagline.END), "tagline: long line pauses, rolls and holds its end")
+	check(end_in_view, "tagline: the last character of a long line reaches the strip")
+	check(tl.current_text() != text and sim < 40.0, "tagline: long line moves on afterwards (%.1f s)" % sim)
+	# A short line never rolls.
+	tl.show_line(Tagline.TIPS.size())   # "Brakes sold separately."
+	phases.clear()
+	text = tl.current_text()
+	sim = 0.0
+	while tl.current_text() == text and sim < 30.0:
+		tl._process(1.0 / 60.0)
+		sim += 1.0 / 60.0
+		phases[tl._phase] = true
+	check(phases.has(Tagline.HOLDING) and not phases.has(Tagline.ROLLING), "tagline: short line types out and holds without rolling")
+	tl.queue_free()
+	await _frames(1)
+	return true
+
+
+## Every menu screen opens with something focused (gamepad players are never stuck),
+## stays inside the 854x480 canvas, and Back returns focus to where it was.
+func test_menu_screens() -> bool:
+	var menu := Menu.new()
+	root.add_child(menu)
+	await _frames(3)
+	var screen := Rect2(Vector2(-1, -1), Vector2(856, 482))
+	var opens := {"title": Callable(), "modes": menu._open_modes, "customize": menu._open_customize,
+		"howto": menu._open_howto, "settings": menu._open_settings, "records": menu._open_records}
+	for m: Array in Menu.MODES:
+		var key: String = m[0]
+		opens["setup " + key] = func() -> void: menu._push(menu._setup_screen(key))
+	for name: String in opens:
+		if opens[name].is_valid():
+			opens[name].call()
+		await _frames(3)
+		var top: Control = menu._stack.back()
+		var f := root.gui_get_focus_owner()
+		check(f != null and top.is_ancestor_of(f), "menu %s: something on the screen has focus" % name)
+		var off := 0
+		for n in top.find_children("*", "Control", true, false):
+			var c := n as Control
+			if c.is_visible_in_tree() and c.size.x > 0.0 and not _clipped(c) and not screen.encloses(c.get_global_rect()):
+				off += 1
+				print("    off-screen: %s %s" % [c.get_class(), c.get_global_rect()])
+		check(off == 0, "menu %s: everything fits on screen" % name)
+		if name != "title":
+			menu._pop()
+			await _frames(2)
+			var back := root.gui_get_focus_owner()
+			check(back != null and menu._stack[0].is_ancestor_of(back), "menu %s: back returns focus to the title" % name)
+	# Settings rows chain through both columns so a gamepad reaches all of them.
+	var panel := SettingsPanel.new()
+	root.add_child(panel)
+	await _frames(2)
+	var seen := {}
+	var cur: Control = panel.rows[0]
+	for i in panel.rows.size():
+		seen[cur] = true
+		cur = cur.get_node(cur.focus_neighbor_bottom)
+	check(seen.size() == panel.rows.size(), "settings: down reaches every row (%d)" % seen.size())
+	panel.free()
+	menu.free()
+	return true
+
+
+func test_custom_kart() -> bool:
+	Settings.paint = 2
+	Settings.trim = 3
+	Settings.number = 42
+	var race := Race.new()
+	root.add_child(race)
+	race.setup(0, 3, {"laps": 1, "no_hud": true, "seed": 5})
+	check(race.player.color == Settings.PAINTS[2][1], "your kart wears your paint")
+	check(int(race.player.racer["number"]) == 42, "your kart carries your number")
+	var rival: Kart = race.karts[0] if race.karts[0] != race.player else race.karts[1]
+	check(rival.color == rival.racer["color"] and int(rival.racer["number"]) > 0, "rivals keep their own paint and number")
+	race.free()
+	_reset_settings()
+	return true
+
+
+## The intro cutscene plays every racer, hands over to the countdown, and can be skipped.
+func test_intro() -> bool:
+	var race := Race.new()
+	root.add_child(race)
+	race.setup(1, 0, {"laps": 1, "autopilot": true, "seed": 9})
+	await _frames(2)
+	var intro := race.intro
+	check(intro != null and intro.shots.size() == race.karts.size(), "intro has a shot for every racer")
+	check(intro != null and intro.shots.back()[0] == race.player, "your racer gets the last shot")
+	var limit := int((intro.total + 1.0) * 60.0) if intro else 0
+	var f := 0
+	while race.state == "intro" and f < limit:
+		await process_frame
+		f += 1
+	check(race.state == "countdown", "intro hands over to the countdown (%.1f s)" % (f / 60.0))
+	check(race.camera.current, "the chase camera takes over after the intro")
+	race.free()
+	race = Race.new()
+	root.add_child(race)
+	race.setup(0, 0, {"laps": 1, "autopilot": true, "seed": 9})
+	await _frames(30)
+	race.intro.skip()
+	await _frames(2)
+	check(race.state == "countdown" and race.intro == null, "Enter skips the intro")
+	race.free()
+	return true
 
 
 func test_track_geometry() -> bool:
@@ -238,4 +430,352 @@ func test_ai_race(ti: int) -> bool:
 		check(pod.stage_karts[0].rig.emotion == "cheer", "%s: the winner is cheering" % name)
 		check(pod.player_place > 3 or pod.loser == null, "%s: off-podium player kart only when needed" % name)
 	race.free()
+	return true
+
+
+# ---------------------------------------------------------------- expansion
+
+func test_track_features() -> bool:
+	# Every track has its own set pieces, and they differ from track to track.
+	var seen := {}
+	for i in GameData.TRACKS.size():
+		var td: Dictionary = GameData.TRACKS[i]
+		var kinds: Array = []
+		for f: Array in td.get("features", []):
+			kinds.append(String(f[0]) + ("/" + String(f[3]) if f[0] == "tunnel" else ""))
+		check(kinds.size() >= 3, "%s has at least 3 set pieces" % td["name"])
+		var key := ",".join(PackedStringArray(kinds))
+		check(not seen.has(key), "%s set pieces are not a copy of another track's" % td["name"])
+		seen[key] = true
+	var frost := Track.new()
+	root.add_child(frost)
+	frost.build(GameData.TRACKS[2])
+	var ice: Array = frost.patches[0]
+	check(frost.surface_at(float(ice[0]) + 5.0, 0.0) == "ice" and frost.surface_at(float(ice[0]) - 30.0, 0.0) == "", "ice patches only cover their stretch")
+	frost.free()
+	var mirrored := Track.new()
+	root.add_child(mirrored)
+	mirrored.build(GameData.TRACKS[2], true)
+	var half: Array = mirrored.patches[1]
+	check(float(half[2]) >= 0.0 and float(half[3]) > float(half[2]), "a half-road patch moves to the other side in mirror mode")
+	mirrored.free()
+	var candy := Track.new()
+	root.add_child(candy)
+	candy.build(GameData.TRACKS[3])
+	check(candy.bumpers.size() == 5, "Candy Canyon has gumdrop bumpers")
+	check(candy.surface_at(float(candy.patches[0][0]) + 4.0, 3.0) == "caramel", "Candy Canyon has a caramel patch")
+	candy.free()
+	var neon := Track.new()
+	root.add_child(neon)
+	neon.build(GameData.TRACKS[4])
+	check(neon.rings.size() == 3 and neon.spinners.size() >= 1, "Neon Overdrive has boost arches and a moving blimp")
+	neon.free()
+	# Surfaces change how a kart drives.
+	var race := Race.new()
+	root.add_child(race)
+	race.setup(2, 0, {"laps": 1, "autopilot": true, "seed": 1, "skip_countdown": true, "skip_intro": true})
+	var k: Kart = race.player
+	k.track_offset = float(race.track.patches[0][0]) + 5.0
+	k.lateral = 0.0
+	race._update_surface(k)
+	check(String(k.get_meta("surface", "")) == "ice", "karts notice when they are on ice")
+	race.free()
+	var race2 := Race.new()
+	root.add_child(race2)
+	race2.setup(3, 0, {"laps": 1, "autopilot": true, "seed": 1, "skip_countdown": true, "skip_intro": true})
+	var k2: Kart = race2.player
+	var b: Array = race2.track.bumpers[0]
+	k2.global_position = (b[0] as Vector3) + Vector3(0.5, 0.0, 0.0)
+	k2.speed = 20.0
+	race2._bumpers_and_rings(k2)
+	var flat := k2.global_position - (b[0] as Vector3)
+	flat.y = 0.0
+	check(flat.length() > float(b[1]), "gumdrops push karts out of them")
+	k2.track_offset = float(race2.track.patches[0][0]) + 4.0
+	k2.lateral = 3.0
+	race2._update_surface(k2)
+	check(k2.surface_mult < 0.8, "caramel slows karts down")
+	race2.free()
+	return true
+
+
+func test_announcer() -> bool:
+	for voice in ["male", "female"]:
+		var missing := 0
+		for line: String in Voice.LINES:
+			if not ResourceLoader.exists(Voice.path_for(voice, line)) or load(Voice.path_for(voice, line)) == null:
+				missing += 1
+		check(missing == 0, "every announcer line loads for the %s voice" % voice)
+	var keep := Settings.announcer
+	Settings.announcer = 2
+	check(Voice.voice_name() == "", "announcer can be switched off")
+	Settings.announcer = 1
+	check(Voice.voice_name() == "female", "female announcer can be picked")
+	Settings.announcer = 0
+	Voice.say("ready")
+	await process_frame
+	await process_frame
+	var v := root.get_node_or_null("Voice") as Voice
+	check(v != null, "the announcer adds itself when first used")
+	var i := AudioServer.get_bus_index(Voice.BUS)
+	var kinds := []
+	if i >= 0:
+		for e in AudioServer.get_bus_effect_count(i):
+			kinds.append(AudioServer.get_bus_effect(i, e).get_class())
+	check("AudioEffectPitchShift" in kinds and "AudioEffectDelay" in kinds and "AudioEffectReverb" in kinds, "announcer bus is pitched down with echo and hall reverb")
+	# Settings remember the choice.
+	var old_path := Settings.path
+	Settings.path = "user://test_settings_voice.cfg"
+	Settings.announcer = 1
+	Settings.save()
+	Settings.announcer = 0
+	Settings.load_file()
+	check(Settings.announcer == 1, "announcer choice is saved")
+	Settings.path = old_path
+	# A Grand Prix race opens with "Round N" before the countdown.
+	Settings.announcer = 0
+	if v:
+		v._queue.clear()
+	var race := Race.new()
+	root.add_child(race)
+	race.setup(0, 0, {"mode": "gp", "gp_race": 2, "gp_races": 3, "laps": 1, "autopilot": true, "seed": 1, "skip_intro": true})
+	race._begin_countdown()
+	if v:
+		check(v._queue.slice(0, 2) == ["round", "2"] or (v._queue.size() >= 1 and v._queue[0] == "2"), "Grand Prix races start with Round N")
+	check(race.timer > 4.0, "the countdown waits for Round N to finish")
+	race.free()
+	Settings.announcer = keep
+	return true
+
+
+func test_mirror_and_hazards() -> bool:
+	var tr := Track.new()
+	root.add_child(tr)
+	tr.build(GameData.TRACKS[0], true)
+	var p: Vector3 = GameData.TRACKS[0]["points"][2]
+	check(tr.curve.get_point_position(2).is_equal_approx(Vector3(-p.x, p.y, p.z)), "mirror mode flips the layout")
+	var ok := true
+	for pad in tr.pads:
+		ok = ok and float(pad[1]) <= float(pad[2])
+	check(ok and tr.ramp[1] <= tr.ramp[2], "mirrored pads and ramp keep their extents in order")
+	tr.free()
+	# Candy Canyon's belts push sideways; Frostbite's snowballs and Neon's train hit.
+	var candy := Track.new()
+	root.add_child(candy)
+	candy.build(GameData.TRACKS[3])
+	var belt: Array = candy.conveyors[0]
+	check(absf(candy.conveyor_push(float(belt[0]) + 5.0, 0.0)) > 1.0 and candy.conveyor_push(float(belt[0]) - 20.0, 0.0) == 0.0, "conveyor belts push only on the belt")
+	candy.free()
+	for spec: Array in [[2, "snowball", 1.3, 4.0], [4, "train", 2.2 + 1.5, 1.0]]:
+		var t2 := Track.new()
+		root.add_child(t2)
+		t2.build(GameData.TRACKS[spec[0]])
+		var hz: TrackHazard = null
+		for h in t2.hazard_nodes:
+			if h.kind == spec[1]:
+				hz = h
+		check(hz != null, "%s has a %s" % [GameData.TRACKS[spec[0]]["name"], spec[1]])
+		if hz:
+			var k := Kart.new()
+			k.setup(GameData.RACERS[0], false)
+			root.add_child(k)
+			k.set_physics_process(false)
+			hz.t = spec[2]
+			hz._update(0.0)
+			k.global_position = hz.global_position + Vector3(0, -1.5 if spec[1] == "snowball" else 0.3, 0)
+			check(hz.hits(k), "%s hits a kart in its path" % spec[1])
+			hz.t = spec[3] if spec[1] == "snowball" else 0.5
+			hz._update(0.0)
+			check(not hz.hits(k), "%s is harmless when away" % spec[1])
+			k.free()
+		t2.free()
+	return true
+
+
+func test_save_and_unlocks() -> bool:
+	SaveData.reset()
+	check(not SaveData.is_unlocked("racer_krank"), "King Krank starts locked")
+	var fresh := SaveData.record_cup(0, 2)
+	check(fresh == ["racer_krank"], "silver in the Rocket Cup unlocks King Krank")
+	fresh = SaveData.record_cup(1, 1)
+	check("racer_pixel" in fresh and "cup_allstar" in fresh and "mirror" in fresh and "paint_gold" in fresh, "both cups unlock the rest: %s" % [fresh])
+	check(SaveData.record_cup(0, 3).is_empty() and int(SaveData.trophies[0]) == 2, "a worse finish keeps the better trophy")
+	var g := PackedFloat32Array([1, 2, 3, 0.5])
+	check(SaveData.record_time("0", 100.0, 33.0, 2, g), "first time is a record")
+	check(not SaveData.record_time("0", 101.0, 31.0, 2, PackedFloat32Array()), "a slower run is not")
+	check(float(SaveData.best["0"]["lap"]) == 31.0, "but its faster lap still counts")
+	SaveData.save()
+	SaveData.reset()
+	SaveData.load_file()
+	check(SaveData.is_unlocked("mirror") and int(SaveData.trophies[1]) == 1 and (SaveData.ghosts["0"] as PackedFloat32Array).size() == 4, "the memory card survives a save and load")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(SaveData.path))
+	SaveData.reset()
+	return true
+
+
+## Five items in one place: each one reaches who it should.
+func test_new_items() -> bool:
+	var race := Race.new()
+	root.add_child(race)
+	race.setup(0, 0, {"laps": 1, "no_hud": true, "seed": 4, "skip_countdown": true})
+	await _frames(2)
+	race.state = "test"
+	var p := race.player
+	var order := race.karts.duplicate()
+	order.erase(p)
+	order.append(p)
+	for i in order.size():
+		order[i].place = i + 1
+	for kind in ["shrink", "ink"]:
+		p.item = kind
+		race.use_item(p)
+	var all_hit := true
+	for k in race.karts:
+		if k != p:
+			all_hit = all_hit and k.shrink_time > 0.0 and k.ink_time > 0.0
+	check(all_hit and p.shrink_time == 0.0, "Shrink Zap and Ink Splat reach everyone ahead, not you")
+	p.item = "comet"
+	race.use_item(p)
+	var comet: Rocket = race.hazards.back()
+	check(comet.comet and comet.target == order[0], "the Homing Comet goes after the leader")
+	check(not comet.can_hit(order[1]) and comet.can_hit(order[0]), "the comet passes everyone else")
+	p.item = "decoy"
+	race.use_item(p)
+	check(race.hazards.back() is Trap and race.hazards.back().decoy, "the Decoy Box drops behind you")
+	var bw := Items.battle_weights()
+	check(not bw.has("comet") and not bw.has("rush"), "battle hands out fighting items only")
+	race.free()
+	return true
+
+
+func test_split_screen() -> bool:
+	var race := Race.new()
+	root.add_child(race)
+	race.setup(2, 0, {"laps": 1, "seed": 3, "players": 2, "racer2": 3, "skip_countdown": true})
+	await _frames(3)
+	check(race.humans.size() == 2 and race.cameras.size() == 2, "two players get two cameras")
+	check(race.cameras[1].get_viewport() is SubViewport and race.cameras[1].current, "each camera draws its own half")
+	check(race.split_huds.size() == 2 and race.hud.split, "each half has its own HUD")
+	Input.action_press("p2_accelerate")
+	await _frames(20)
+	check(race.humans[1].in_throttle > 0.9 and race.humans[0].in_throttle < 0.1, "player 2's controls drive only player 2")
+	Input.action_release("p2_accelerate")
+	check(race.humans[1].speed > 3.0, "player 2's kart moves")
+	race.free()
+	return true
+
+
+func test_demo_and_attract() -> bool:
+	var menu := Menu.new()
+	root.add_child(menu)
+	await _frames(2)
+	var asked := [false]
+	menu.demo_requested.connect(func() -> void: asked[0] = true)
+	menu._attract_t = Menu.ATTRACT_AFTER - 0.01
+	await _frames(3)
+	check(asked[0], "the title screen starts the demo when left alone")
+	menu.free()
+	var race := Race.new()
+	root.add_child(race)
+	race.setup(1, 2, {"mode": "demo", "laps": 1, "seed": 6})
+	await _frames(30)
+	check(race.state == "racing" and race.hud == null, "the demo races straight away without a HUD")
+	var left := [""]
+	race.exit_requested.connect(func(a: String) -> void: left[0] = a)
+	var ev := InputEventKey.new()
+	ev.physical_keycode = KEY_SPACE
+	ev.pressed = true
+	race._unhandled_input(ev)
+	check(left[0] == "menu", "any button leaves the demo")
+	race.free()
+	return true
+
+
+func test_time_trial() -> bool:
+	SaveData.reset()
+	var race := Race.new()
+	root.add_child(race)
+	race.setup(0, 1, {"mode": "tt", "laps": 1, "autopilot": true, "no_hud": true, "seed": 2})
+	check(race.karts.size() == 1 and race.item_boxes.is_empty(), "time trial: just you, no item boxes")
+	check(race.player.item == "soda" and race.tt_sodas == Race.TT_SODAS, "time trial: three Turbo Sodas")
+	var frames := 0
+	while race.state != "results" and frames < 60 * 120:
+		await physics_frame
+		frames += 1
+	var key := SaveData.track_key(0, false)
+	check(race.tt_new_record and SaveData.best.has(key), "time trial: the first run sets a record")
+	var g: PackedFloat32Array = SaveData.ghosts.get(key, PackedFloat32Array())
+	var expect := int(race.player.finish_time * SaveData.GHOST_HZ)
+	print("  ghost samples %d for %.1f s" % [g.size() / 4, race.player.finish_time])
+	check(absi(g.size() / 4 - expect) <= 3, "time trial: the ghost is recorded at %d Hz" % SaveData.GHOST_HZ)
+	race.free()
+	race = Race.new()
+	root.add_child(race)
+	race.setup(0, 1, {"mode": "tt", "laps": 1, "autopilot": true, "no_hud": true, "seed": 2})
+	check(race._ghost != null, "time trial: the next run races your ghost")
+	# Intro pause and countdown take about four seconds; then give it five more.
+	await _frames(540)
+	var gp := race._ghost.global_position
+	check(gp.distance_to(Vector3(g[0], g[1], g[2])) > 5.0, "time trial: the ghost drives its recorded line")
+	race.free()
+	SaveData.reset()
+	return true
+
+
+func test_battle() -> bool:
+	var race := Race.new()
+	root.add_child(race)
+	race.setup(0, 0, {"mode": "battle", "autopilot": true, "no_hud": true, "seed": 8, "skip_countdown": true})
+	check(race.td["name"] == GameData.ARENA["name"], "battle uses the arena")
+	race.battle_left = 40.0
+	var frames := 0
+	while race.state != "results" and frames < 60 * 50:
+		await physics_frame
+		frames += 1
+	var hits := 0
+	for k in race.karts:
+		hits += k.score
+	print("  battle: %d hits in 40 s" % hits)
+	check(race.state == "results", "battle ends when the clock runs out")
+	check(hits >= 1, "karts score hits in battle")
+	var sorted := true
+	var order := race.result_order
+	for i in order.size() - 1:
+		var a: Kart = race.karts.filter(func(k: Kart) -> bool: return race.kart_ri[k] == order[i])[0]
+		var b: Kart = race.karts.filter(func(k: Kart) -> bool: return race.kart_ri[k] == order[i + 1])[0]
+		sorted = sorted and a.score >= b.score
+	check(sorted, "battle results rank by hits")
+	race.free()
+	return true
+
+
+func test_grand_prix() -> bool:
+	SaveData.reset()
+	var race := Race.new()
+	root.add_child(race)
+	# The last race of a cup, with points carried in from earlier races.
+	race.setup(0, 0, {"mode": "gp", "laps": 1, "autopilot": true, "no_hud": true, "seed": 7,
+		"gp_points": {5: 30}, "gp_final": true, "cup_name": "Rocket Cup", "gp_race": 3, "gp_races": 3})
+	var frames := 0
+	while race.state != "results" and frames < 60 * 150:
+		await physics_frame
+		frames += 1
+	var total := 0
+	for ri in race.points_gained:
+		total += race.points_gained[ri]
+	check(total == 39, "every place scores 10-8-6-5-4-3-2-1 (%d)" % total)
+	check(race.podium and race.kart_ri[race.podium.order[0]] == 5, "the final podium ranks the cup, not the race")
+	race.free()
+	# Main ranks the cup and records the trophy and unlocks.
+	var main: Node = load("res://scripts/main.gd").new()
+	root.add_child(main)
+	await _frames(2)
+	main.session = {"mode": "gp", "cup": 0}
+	main.gp_points = {Settings.racer: 30, 1: 20, 2: 12}
+	main._finish_cup()
+	check(int(SaveData.trophies.get(0, 0)) == 1, "winning the cup records a gold trophy")
+	check(SaveData.is_unlocked("racer_krank") and SaveData.is_unlocked("paint_gold"), "gold in the Rocket Cup unlocks King Krank and Gold Leaf")
+	main.free()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(SaveData.path))
+	SaveData.reset()
 	return true

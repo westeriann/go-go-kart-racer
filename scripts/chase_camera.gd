@@ -4,6 +4,8 @@ extends Camera3D
 
 var target: Kart
 var trauma := 0.0
+## Resting field of view; split-screen views use a narrower one.
+var fov_base := 70.0
 var _yaw := 0.0
 var _rng := RandomNumberGenerator.new()
 
@@ -46,10 +48,10 @@ func _physics_process(delta: float) -> void:
 	if look.distance_to(p) > 0.1:
 		look_at(look, Vector3.UP)
 	var boosting := 1.0 if target.boost_time > 0.0 else 0.0
-	fov = lerpf(fov, 70.0 + sf * 8.0 + boosting * 10.0, 1.0 - exp(-4.0 * delta))
+	fov = lerpf(fov, fov_base + sf * 8.0 + boosting * 10.0, 1.0 - exp(-4.0 * delta))
 	if target.wall_hit > 0.6:
 		add_trauma(0.08)
 	trauma = maxf(0.0, trauma - delta * 1.5)
-	var s := trauma * trauma
+	var s := trauma * trauma if Settings.shake else 0.0
 	h_offset = _rng.randf_range(-1, 1) * s * 0.35
 	v_offset = _rng.randf_range(-1, 1) * s * 0.35

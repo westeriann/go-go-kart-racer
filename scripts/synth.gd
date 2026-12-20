@@ -8,8 +8,13 @@ const PROGS := [
 	[[0, 4, 7], [5, 9, 12], [7, 11, 14], [9, 12, 16]],      # beach: I IV V vi
 	[[9, 12, 16], [5, 9, 12], [0, 4, 7], [7, 11, 14]],      # night: vi IV I V
 	[[0, 4, 7], [5, 9, 12], [7, 11, 14], [0, 4, 12]],       # victory: I IV V I
+	[[2, 5, 9], [0, 4, 7], [7, 11, 14], [5, 9, 12]],        # snow: ii I V IV
+	[[0, 4, 7], [9, 12, 16], [2, 5, 9], [7, 11, 14]],       # candy: I vi ii V
+	[[9, 12, 16], [7, 11, 14], [5, 9, 12], [7, 11, 14]],    # neon: vi V IV V
+	[[9, 12, 16], [2, 5, 9], [4, 8, 11], [9, 12, 16]],      # haunted: vi ii III vi
+	[[0, 3, 7], [10, 14, 17], [8, 12, 15], [7, 11, 14]],    # battle: i VII VI V
 ]
-const TEMPOS := [118.0, 152.0, 140.0, 168.0]
+const TEMPOS := [118.0, 152.0, 140.0, 168.0, 146.0, 160.0, 172.0, 128.0, 176.0]
 const ARP := [0, 1, 2, 1, 2, 0, 1, 2]
 
 var master := 0.8
@@ -19,6 +24,8 @@ var music_on := true
 var music_style := 0
 var music_vol := 0.55
 var sfx_vol := 1.0
+## Music level while the announcer talks (Voice moves it between 0.4 and 1).
+var duck := 1.0
 
 var _player: AudioStreamPlayer
 var _pb: AudioStreamGeneratorPlayback
@@ -122,7 +129,7 @@ func _next() -> float:
 		i -= 1
 	out *= sfx_vol
 	if music_on:
-		out += _music() * music_vol
+		out += _music() * music_vol * duck
 	return out
 
 
@@ -274,6 +281,9 @@ func play(sfx: String, arg := 0) -> void:
 			voice(0, 990, 0.18, 0.14, 1.0, 0.08)
 		"wipeout":
 			voice(0, 500, 0.5, 0.12, 0.2)
+		"whoosh":
+			# Front-end panel swoosh: a short rising noise sweep.
+			voice(4, 900, 0.16, 0.035, 5.0)
 		# ---- Callouts and the podium ----
 		"letter":
 			# Each popup letter blips in a little higher than the last.

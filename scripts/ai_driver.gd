@@ -86,11 +86,18 @@ func update(delta: float, race: Race) -> void:
 	if kart.item != "" and kart.item_roll <= 0.0:
 		_item_wait += delta
 		var use := false
+		var battle := race.mode == "battle"
 		match kart.item:
 			"rocket":
-				use = _item_wait > 0.2 + patience * 1.2 and kart.place > 1
-			"trap":
+				use = _item_wait > 0.2 + patience * 1.2 and (kart.place > 1 or battle) and (not battle or race.rocket_target(kart) != null)
+			"comet":
+				use = _item_wait > 0.3 + patience * 0.6
+			"trap", "decoy":
 				use = _item_wait > 2.0 + patience * 5.0 or (_item_wait > 0.4 + patience and race.kart_behind_within(kart, 25.0))
+			"shrink", "ink":
+				use = _item_wait > 0.5 + patience * 1.5 and (kart.place > 1 or battle)
+			"shield":
+				use = _item_wait > 0.15 + patience * 0.8 and kart.shield_time <= 0.0
 			_:
 				use = _item_wait > 0.15 + patience * 0.8
 		if use:

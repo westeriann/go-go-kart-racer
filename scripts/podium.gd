@@ -41,7 +41,7 @@ func setup(r: Race, ordered: Array) -> void:
 	order = ordered
 	player_place = ordered.find(r.player) + 1
 	_rng.seed = 77
-	_build_stage(GameData.TRACKS[r.track_index])
+	_build_stage(r.td)
 	for i in mini(3, ordered.size()):
 		var k := _stage_kart(ordered[i])
 		k.position = Vector3(STEP_X[i], STEP_H[i] + 14.0, 0.0)
@@ -250,9 +250,7 @@ func _burst(at: Vector3, c: Color) -> void:
 	p.scale_amount_max = 1.3
 	var q := QuadMesh.new()
 	q.size = Vector2(0.35, 0.35)
-	var m := Retro.glow(Color.WHITE, 3.0)
-	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	m.vertex_color_use_as_albedo = true
+	var m := Retro.particle(Color.WHITE, 3.0)
 	q.material = m
 	p.mesh = q
 	var g := Gradient.new()
@@ -319,7 +317,7 @@ func _build_stage(td: Dictionary) -> void:
 				var off := (s - 0.5) * rad * da * 0.5
 				_fan(Vector3(bp.x + cos(a) * off, top, bp.z - sin(a) * off), a)
 	var banner := Label3D.new()
-	banner.text = "%s\nCHAMPIONS" % String(td["name"]).to_upper()
+	banner.text = "%s\nCHAMPIONS" % String(race.opts.get("cup_name", td["name"]) if race else td["name"]).to_upper()
 	banner.font = Retro.font()
 	banner.font_size = 120
 	banner.outline_size = 30
@@ -344,8 +342,13 @@ func _build_stage(td: Dictionary) -> void:
 		cm.cap_top = false
 		cm.cap_bottom = false
 		beam.mesh = cm
-		var bm := Retro.transparent(Retro.unshaded(Color(1, 0.95, 0.7, 0.16)))
+		# Spotlight beams add light, so they stay a plain additive material.
+		var bm := StandardMaterial3D.new()
+		bm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		bm.albedo_color = Color(1, 0.95, 0.7, 0.16)
+		bm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		bm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		bm.cull_mode = BaseMaterial3D.CULL_DISABLED
 		beam.material_override = bm
 		beam.position.y = 20.0
 		pivot.add_child(beam)
@@ -383,9 +386,7 @@ func _build_stage(td: Dictionary) -> void:
 	_confetti.angle_max = 360.0
 	var q := QuadMesh.new()
 	q.size = Vector2(0.24, 0.13)
-	var qm := Retro.two_sided(Retro.unshaded(Color.WHITE))
-	qm.vertex_color_use_as_albedo = true
-	qm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	var qm := Retro.particle(Color.WHITE, 1.0, false)
 	q.material = qm
 	_confetti.mesh = q
 	var g := Gradient.new()

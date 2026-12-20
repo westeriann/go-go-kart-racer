@@ -6,7 +6,7 @@ var active := true
 var _respawn := 0.0
 var _t := 0.0
 var _mesh: MeshInstance3D
-var _mat: StandardMaterial3D
+var _mat: PsxMat
 
 
 func _ready() -> void:

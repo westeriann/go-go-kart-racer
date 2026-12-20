@@ -1,6 +1,8 @@
 class_name Rocket
 extends Node3D
 ## Bottle Rocket: flies along the track toward the racer ahead, then homes in.
+## Homing Comet: the same flight, but it hunts the leader, passes everyone else and
+## goes off with a blast that catches anyone close to them.
 
 var race: Race
 var owner_kart: Kart
@@ -11,6 +13,66 @@ var speed := 58.0
 var radius := 1.9
 var age := 0.0
 var life := 6.0
+var comet := false
+var blast := 0.0
+
+
+func launch_comet(r: Race, k: Kart) -> void:
+	comet = true
+	speed = 66.0
+	life = 30.0
+	radius = 2.2
+	blast = 7.0
+	race = r
+	owner_kart = k
+	target = r.leader_for_comet(k)
+	offset = k.track_offset + 3.0
+	lateral = 0.0
+	var core := MeshInstance3D.new()
+	var s := SphereMesh.new()
+	s.radius = 0.6
+	s.height = 1.2
+	s.radial_segments = 8
+	s.rings = 4
+	core.mesh = s
+	core.material_override = Retro.glow(Color(0.4, 0.65, 1.0), 3.0)
+	add_child(core)
+	for i in 3:
+		var spike := MeshInstance3D.new()
+		var c := CylinderMesh.new()
+		c.top_radius = 0.0
+		c.bottom_radius = 0.3
+		c.height = 0.9
+		c.radial_segments = 4
+		c.rings = 1
+		spike.mesh = c
+		spike.material_override = Retro.glow(Color(1, 1, 1), 2.0)
+		var a := TAU * i / 3.0
+		spike.position = Vector3(cos(a), sin(a), 0.2) * 0.55
+		spike.rotation = Vector3(0, 0, a - PI / 2)
+		core.add_child(spike)
+	_add_trail(Color(0.5, 0.75, 1.0), 40)
+	var p := _track_pos() + Vector3.UP * 1.4
+	position = p
+	look_at_from_position(p, p + race.track.tangent_at(offset), Vector3.UP)
+
+
+func _add_trail(c: Color, amount: int) -> void:
+	var trail := CPUParticles3D.new()
+	trail.amount = amount
+	trail.lifetime = 0.35
+	trail.local_coords = false
+	trail.direction = Vector3(0, 0, 1)
+	trail.spread = 15
+	trail.initial_velocity_min = 2.0
+	trail.initial_velocity_max = 4.0
+	trail.gravity = Vector3.ZERO
+	var q := QuadMesh.new()
+	q.size = Vector2(0.35, 0.35)
+	q.material = Retro.particle(c, 3.0)
+	trail.mesh = q
+	trail.position = Vector3(0, 0, 0.7)
+	add_child(trail)
 
 
 func launch(r: Race, k: Kart, t: Kart) -> void:
@@ -52,9 +114,7 @@ func launch(r: Race, k: Kart, t: Kart) -> void:
 	trail.gravity = Vector3.ZERO
 	var q := QuadMesh.new()
 	q.size = Vector2(0.35, 0.35)
-	var m := Retro.glow(Color(1, 0.7, 0.2), 3.0)
-	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	q.material = m
+	q.material = Retro.particle(Color(1, 0.7, 0.2), 3.0)
 	trail.mesh = q
 	trail.position = Vector3(0, 0, 0.7)
 	add_child(trail)
@@ -74,6 +134,8 @@ func update(delta: float) -> bool:
 	if life <= 0.0:
 		return false
 	var tr := race.track
+	if comet and (target == null or target.finished):
+		target = race.leader_for_comet(owner_kart)
 	if target != null and not target.finished:
 		var gap := tr.wrap_delta(target.track_offset - offset)
 		if gap < 16.0 and gap > -4.0:
@@ -96,4 +158,6 @@ func update(delta: float) -> bool:
 
 
 func can_hit(k: Kart) -> bool:
+	if comet:
+		return k == target
 	return k != owner_kart or age > 1.2

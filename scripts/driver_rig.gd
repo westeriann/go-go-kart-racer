@@ -77,7 +77,7 @@ func mirror(src: DriverRig) -> void:
 
 # ---------------------------------------------------------------- build
 
-func _m(c: Color) -> StandardMaterial3D:
+func _m(c: Color) -> PsxMat:
 	return Retro.mat(c)
 
 
@@ -260,6 +260,26 @@ func _build_style(hair: Material, dark: Material, skin: Material) -> void:
 			_ball(head, r + 0.17, Vector3(0, 0.02, 0), glass, false, 10)
 			_cone(head, 0.025, 0.025, 0.4, Vector3(0, r + 0.35, 0), Retro.mat(Color(0.7, 0.7, 0.75)), 4)
 			_antenna_ball = _ball(head, 0.09, Vector3(0, r + 0.58, 0), Retro.glow(data["hair"], 3.0), false, 6)
+		"crown":
+			# A chunky gold crown with five points and a red gem, over a big moustache.
+			var gold := Retro.mat(Color(1.0, 0.78, 0.15), null, Vector3.ONE, true)
+			_cone(head, r * 0.92, r * 0.95, 0.22, Vector3(0, r * 0.8, 0), gold, 8)
+			for i in 5:
+				var a := TAU * i / 5.0
+				_cone(head, 0.0, 0.09, 0.24, Vector3(sin(a) * r * 0.82, r * 0.8 + 0.22, cos(a) * r * 0.82), gold, 4)
+			_box(head, Vector3(0.12, 0.12, 0.06), Vector3(0, r * 0.82, -r * 0.93), Retro.glow(Color(1.0, 0.15, 0.2), 1.5))
+			for sx: float in [-1.0, 1.0]:
+				var tash := _box(head, Vector3(0.26, 0.09, 0.08), Vector3(sx * 0.13, -0.09, -r - 0.03), hair)
+				tash.rotation.z = sx * 0.3
+		"visor":
+			# A boxy robot helmet: a glowing visor strip and an aerial that blinks.
+			var shell := Retro.mat(data["hair"], null, Vector3.ONE, true)
+			_box(head, Vector3(r * 2.2, 0.22, r * 2.2), Vector3(0, r * 0.82, 0), shell)
+			_box(head, Vector3(0.12, 0.12, 0.12), Vector3(-r - 0.04, 0.0, 0.0), shell)
+			_box(head, Vector3(0.12, 0.12, 0.12), Vector3(r + 0.04, 0.0, 0.0), shell)
+			_box(head, Vector3(r * 2.0, 0.05, 0.04), Vector3(0, 0.22, -r - 0.03), Retro.glow(Color(0.3, 1.0, 0.5), 1.4))
+			_cone(head, 0.02, 0.02, 0.35, Vector3(r * 0.5, r + 0.3, 0), Retro.mat(Color(0.6, 0.6, 0.65)), 4)
+			_antenna_ball = _ball(head, 0.07, Vector3(r * 0.5, r + 0.5, 0), Retro.glow(Color(1.0, 0.3, 0.2), 3.0), false, 5)
 
 
 # ---------------------------------------------------------------- animate

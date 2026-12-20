@@ -22,6 +22,11 @@ static func chatter(pitch: float, mood: String, vol := 0.1) -> void:
 		s.chatter(pitch, mood, vol)
 
 
+static func get_value(prop: StringName, fallback: Variant = null) -> Variant:
+	var s := _synth()
+	return s.get(prop) if s else fallback
+
+
 static func set_value(prop: StringName, value: Variant) -> void:
 	var s := _synth()
 	if s:

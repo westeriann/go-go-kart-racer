@@ -1,40 +1,111 @@
 class_name Hud
 extends CanvasLayer
-## Chunky outlined HUD laid out on the fixed 854x480 canvas.
+## Race HUD on the fixed 854x480 canvas, in the style of a 2001-2004 console racer:
+## slanted outlined plates, chunky italic figures, your position in big yellow numerals,
+## a comic speech balloon for your racer and the wacky callouts on top.
 
-var race: Race
-var root: Control
-var lap_label: Label
-var time_label: Label
-var place_label: Label
-var place_of: Label
-var speed_label: Label
-var nitro_fill: ColorRect
-var nitro_text: Label
-var item_frame: Panel
-var item_name: Label
-var item_icon: ColorRect
-var center_label: Label
-var popup_layer: Control
-var minimap: Minimap
-var results: Control
-var pause_panel: Control
-var drift_bar: ColorRect
-var _last_place := 0
-var _roulette_t := 0.0
-var _roulette_i := 0
-var _popup_y := 0
-var _last_popup := ""
-var _last_popup_t := 0
-var portrait_rig: DriverRig
-var speech_panel: Panel
-var speech_label: Label
-var _speech_t := 0.0
-var _center_word: WackyText
-var _popup_words: Array[WackyText] = []
+signal action(name: String)
 
 ## Callouts that get the full treatment: rainbow letters and the big sound.
 const BIG_CALLOUTS := ["TURBO START!", "ULTRA DRIFT!", "TRICK! +NITRO", "HIT!", "WIPEOUT!", "BIG AIR!"]
+const M := 16.0   # screen margin
+
+var race: Race
+var root: Control
+var popup_layer: Control
+var lap_label: Label
+var time_label: Label
+var place_label: Label
+var place_suffix: Label
+var place_of: Label
+var speed_label: Label
+var nitro_fill: ColorRect
+var drift_fill: ColorRect
+var item_icon: ItemIcon
+var item_name: Label
+var item_hint: HBoxContainer
+var minimap: Minimap
+var results: Control
+var pause_layer: Control
+var portrait_rig: DriverRig
+var speech_balloon: UI.Balloon
+var _intro_balloon: UI.Balloon
+var _widgets: Array[Control] = []
+var _intro_layer: Control
+var _intro_card: Control
+var _last_place := 0
+var _roulette_t := 0.0
+var _roulette_i := 0
+var _last_popup := ""
+var _last_popup_t := 0
+var _speech_t := 0.0
+var _center_word: WackyText
+var _popup_words: Array[WackyText] = []
+var lap_title: Label
+var time_title: Label
+var ink: InkBlots
+var split := false
+
+
+# ---------------------------------------------------------------- widgets
+
+## Flat item icons drawn in code, in each item's colour.
+class ItemIcon extends Control:
+	var item := ""
+
+	func show_item(k: String) -> void:
+		item = k
+		queue_redraw()
+
+	func _draw() -> void:
+		if item == "" or not Items.INFO.has(item):
+			return
+		var c: Color = Items.INFO[item][1]
+		var m := size * 0.5
+		match item:
+			"soda":
+				draw_rect(Rect2(m + Vector2(-10, -14), Vector2(20, 28)), c)
+				draw_rect(Rect2(m + Vector2(-10, -4), Vector2(20, 8)), UI.TEXT)
+				draw_rect(Rect2(m + Vector2(-8, -17), Vector2(16, 3)), UI.TEXT_2)
+			"rocket", "rush":
+				var body := PackedVector2Array([m + Vector2(-6, 10), m + Vector2(-6, -8), m + Vector2(0, -17),
+					m + Vector2(6, -8), m + Vector2(6, 10)])
+				draw_colored_polygon(body, c)
+				draw_colored_polygon(PackedVector2Array([m + Vector2(-6, 2), m + Vector2(-12, 12), m + Vector2(-6, 10)]), c.darkened(0.3))
+				draw_colored_polygon(PackedVector2Array([m + Vector2(6, 2), m + Vector2(12, 12), m + Vector2(6, 10)]), c.darkened(0.3))
+				draw_circle(m + Vector2(0, -4), 3.0, UI.TEXT)
+				if item == "rush":
+					draw_colored_polygon(PackedVector2Array([m + Vector2(-5, 11), m + Vector2(0, 20), m + Vector2(5, 11)]), Color(1, 0.5, 0.15))
+			"trap":
+				draw_circle(m, 13.0, c)
+				draw_circle(m + Vector2(-4, -5), 3.5, Color(1, 1, 1, 0.7))
+			"shield":
+				draw_circle(m, 14.0, Color(c, 0.25))
+				draw_arc(m, 14.0, 0.0, TAU, 32, c, 2.5, true)
+				draw_arc(m, 9.0, -2.4, -1.2, 12, Color(1, 1, 1, 0.7), 2.0, true)
+			"comet":
+				draw_colored_polygon(PackedVector2Array([m + Vector2(-16, 10), m + Vector2(2, -6), m + Vector2(6, 2)]), Color(c, 0.5))
+				draw_circle(m + Vector2(4, -4), 10.0, c)
+				for i in 3:
+					var a := TAU * i / 3.0 - PI / 2
+					draw_colored_polygon(PackedVector2Array([m + Vector2(4, -4) + Vector2(cos(a - 0.4), sin(a - 0.4)) * 9.0,
+						m + Vector2(4, -4) + Vector2(cos(a), sin(a)) * 16.0, m + Vector2(4, -4) + Vector2(cos(a + 0.4), sin(a + 0.4)) * 9.0]), UI.TEXT)
+				draw_circle(m + Vector2(1, -7), 3.0, Color(1, 1, 1, 0.8))
+			"decoy":
+				draw_rect(Rect2(m + Vector2(-13, -13), Vector2(26, 26)), c)
+				draw_rect(Rect2(m + Vector2(-13, -13), Vector2(26, 26)), UI.OUTLINE, false, 2.0)
+				draw_string(ThemeDB.fallback_font, m + Vector2(-6, 7), "?", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, UI.OUTLINE)
+			"shrink":
+				draw_circle(m + Vector2(-6, 4), 9.0, c)
+				draw_circle(m + Vector2(9, 8), 4.5, c.lightened(0.3))
+				draw_colored_polygon(PackedVector2Array([m + Vector2(2, -16), m + Vector2(-3, -4), m + Vector2(3, -5), m + Vector2(-2, 6), m + Vector2(9, -8), m + Vector2(3, -7)]), Color(1, 0.95, 0.4))
+			"ink":
+				draw_circle(m, 11.0, Color(0.12, 0.1, 0.18))
+				for i in 6:
+					var a := TAU * i / 6.0 + 0.3
+					draw_circle(m + Vector2(cos(a), sin(a)) * 13.0, 3.5 + (i % 2) * 1.5, Color(0.12, 0.1, 0.18))
+				draw_circle(m + Vector2(-4, -4), 3.0, Color(1, 1, 1, 0.35))
+
 
 class Minimap extends Control:
 	var race: Race
@@ -65,101 +136,163 @@ class Minimap extends Control:
 		queue_redraw()
 
 	func _draw() -> void:
-		draw_polyline(pts, Color(0, 0, 0, 0.55), 8.0, true)
-		draw_polyline(pts, Color(1, 1, 1, 0.85), 4.0, true)
+		draw_polyline(pts, Color(UI.DEEP, 0.6), 7.0, true)
+		draw_polyline(pts, Color(UI.TEXT_2, 0.9), 2.5, true)
 		for k in race.karts:
 			if k == race.player:
 				continue
-			draw_circle(_map2(Vector2(k.global_position.x, k.global_position.z)), 4.0, k.color)
+			var p := _map2(Vector2(k.global_position.x, k.global_position.z))
+			draw_circle(p, 4.5, UI.DEEP)
+			draw_circle(p, 3.5, k.color)
 		var pp := _map2(Vector2(race.player.global_position.x, race.player.global_position.z))
-		draw_circle(pp, 6.5, Color(0.05, 0.05, 0.2))
-		draw_circle(pp, 5.0, race.player.color)
+		draw_circle(pp, 7.0, UI.DEEP)
+		draw_circle(pp, 5.5, UI.ACCENT)
 
+
+# ---------------------------------------------------------------- build
 
 func _ready() -> void:
 	layer = 5
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	root = Control.new()
-	root.size = Vector2(854, 480)
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
-
-	lap_label = _place(Retro.label("LAP 1/3", 30, Color.WHITE), Vector2(18, 8))
-	time_label = _place(Retro.label("0:00.00", 18, Color(1, 0.95, 0.6), 6), Vector2(20, 48))
-
-	place_label = Retro.label("1st", 64, Color(1, 0.85, 0.15), 12)
-	place_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	place_label.size = Vector2(200, 80)
-	place_label.position = Vector2(854 - 214, -2)
-	place_label.pivot_offset = Vector2(150, 45)
-	root.add_child(place_label)
-	place_of = Retro.label("/ 8", 18, Color.WHITE, 6)
-	place_of.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	place_of.size = Vector2(200, 30)
-	place_of.position = Vector2(854 - 214, 74)
-	root.add_child(place_of)
-
-	# Item slot, top-centre.
-	item_frame = Panel.new()
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.05, 0.08, 0.25, 0.75)
-	sb.border_color = Color(1, 1, 1)
-	sb.set_border_width_all(4)
-	sb.set_corner_radius_all(14)
-	item_frame.add_theme_stylebox_override("panel", sb)
-	item_frame.size = Vector2(72, 72)
-	item_frame.position = Vector2(427 - 36, 8)
-	root.add_child(item_frame)
-	item_icon = ColorRect.new()
-	item_icon.size = Vector2(40, 40)
-	item_icon.position = Vector2(16, 16)
-	item_icon.visible = false
-	item_frame.add_child(item_icon)
-	item_name = Retro.label("", 13, Color.WHITE, 5)
-	item_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	item_name.size = Vector2(200, 20)
-	item_name.position = Vector2(427 - 100, 82)
-	root.add_child(item_name)
-
-	# Speed + nitro, bottom-left.
-	speed_label = _place(Retro.label("0 KM/H", 28, Color.WHITE), Vector2(18, 480 - 52))
-	var nb := ColorRect.new()
-	nb.color = Color(0.05, 0.05, 0.2, 0.8)
-	nb.size = Vector2(184, 18)
-	nb.position = Vector2(18, 480 - 78)
-	root.add_child(nb)
-	nitro_fill = ColorRect.new()
-	nitro_fill.color = Color(0.3, 0.8, 1.0)
-	nitro_fill.size = Vector2(0, 12)
-	nitro_fill.position = Vector2(21, 480 - 75)
-	root.add_child(nitro_fill)
-	nitro_text = _place(Retro.label("NITRO [Q]", 13, Color(0.7, 0.95, 1.0), 5), Vector2(20, 480 - 100))
-	drift_bar = ColorRect.new()
-	drift_bar.size = Vector2(0, 6)
-	drift_bar.position = Vector2(18, 480 - 84)
-	root.add_child(drift_bar)
-
+	_build_lap_card()
+	_build_place_card()
+	_build_item_slot()
+	_build_speed_card()
+	_build_portrait()
 	minimap = Minimap.new()
 	minimap.size = Vector2(150, 150)
-	minimap.position = Vector2(854 - 162, 480 - 162)
+	minimap.position = Vector2(854 - M - 150, 480 - M - 150)
 	minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(minimap)
 	minimap.setup(race)
-
-	center_label = Retro.label("", 72, Color.WHITE, 14)
-	center_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	center_label.size = Vector2(854, 100)
-	center_label.position = Vector2(0, 150)
-	center_label.pivot_offset = Vector2(427, 50)
-	root.add_child(center_label)
-
+	_widgets.append(minimap)
+	ink = InkBlots.new()
+	ink.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	ink.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(ink)
 	popup_layer = Control.new()
 	popup_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(popup_layer)
-	_build_portrait()
+	if race and race.mode == "battle":
+		lap_title.text = "HITS"
+		time_title.text = "LEFT"
 
 
-## A tiny 3D stage in its own world, rendering the player's face into the HUD.
+func _hud_card() -> PanelContainer:
+	var c := UI.plate(8)
+	root.add_child(c)
+	_widgets.append(c)
+	return c
+
+
+func _build_lap_card() -> void:
+	var c := _hud_card()
+	c.position = Vector2(M, M)
+	var h := UI.hbox(20)
+	c.add_child(h)
+	var a := UI.vbox(0)
+	lap_title = UI.text("LAP", 12, UI.ACCENT, 600)
+	a.add_child(lap_title)
+	lap_label = UI.text("1/3", 26, UI.TEXT, 600)
+	a.add_child(lap_label)
+	h.add_child(a)
+	var b := UI.vbox(0)
+	time_title = UI.text("TIME", 12, UI.ACCENT, 600)
+	b.add_child(time_title)
+	time_label = UI.text("0:00.00", 22, UI.TEXT, 600)
+	time_label.custom_minimum_size.x = 118
+	b.add_child(time_label)
+	h.add_child(b)
+
+
+func _build_place_card() -> void:
+	var c := _hud_card()
+	c.position = Vector2(854 - M - 112, M)
+	c.custom_minimum_size.x = 112
+	# Keep it pinned to the right edge if the figures make it wider.
+	c.resized.connect(func() -> void: c.position.x = 854 - M - c.size.x)
+	var h := UI.hbox(6)
+	c.add_child(h)
+	place_label = UI.text("1", 48, UI.ACCENT, 600)
+	h.add_child(place_label)
+	var v := UI.vbox(0)
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	place_suffix = UI.text("ST", 20, UI.TEXT, 600)
+	place_of = UI.text("of 8", 12, UI.TEXT_2, 500)
+	v.add_child(place_suffix)
+	v.add_child(place_of)
+	h.add_child(v)
+
+
+func _build_item_slot() -> void:
+	var slot := Panel.new()
+	var ssb := UI.box(Color(UI.CARD, 0.9), 10, UI.ACCENT, 3)
+	ssb.shadow_color = Color(0, 0, 0, 0.55)
+	ssb.shadow_size = 1
+	ssb.shadow_offset = Vector2(4, 4)
+	slot.add_theme_stylebox_override("panel", ssb)
+	slot.size = Vector2(64, 64)
+	slot.position = Vector2(427 - 32, M)
+	slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(slot)
+	_widgets.append(slot)
+	item_icon = ItemIcon.new()
+	item_icon.size = Vector2(64, 64)
+	item_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	slot.add_child(item_icon)
+	item_hint = UI.hbox(6)
+	item_hint.position = Vector2(427 - 80, M + 72)
+	item_hint.custom_minimum_size.x = 160
+	item_hint.alignment = BoxContainer.ALIGNMENT_CENTER
+	item_name = UI.text("", 13, UI.TEXT, 600)
+	item_hint.add_child(item_name)
+	item_hint.add_child(UI.keycap("E"))
+	item_hint.visible = false
+	root.add_child(item_hint)
+	_widgets.append(item_hint)
+
+
+func _build_speed_card() -> void:
+	var c := _hud_card()
+	c.position = Vector2(M, 480 - M - 92)
+	var v := UI.vbox(0)
+	c.add_child(v)
+	var sp := UI.hbox(6)
+	speed_label = UI.text("0", 30, UI.TEXT, 600)
+	sp.add_child(speed_label)
+	var unit := UI.text("KM/H", 12, UI.ACCENT, 600)
+	unit.size_flags_vertical = Control.SIZE_SHRINK_END
+	sp.add_child(unit)
+	v.add_child(sp)
+	v.add_child(UI.spacer(6))
+	# Drift charge: a thin bar in the spark colour (blue, orange, pink).
+	var dtrack := ColorRect.new()
+	dtrack.color = Color(0, 0, 0, 0)
+	dtrack.custom_minimum_size = Vector2(168, 3)
+	drift_fill = ColorRect.new()
+	drift_fill.size = Vector2(0, 3)
+	dtrack.add_child(drift_fill)
+	v.add_child(dtrack)
+	v.add_child(UI.spacer(3))
+	var ntrack := ColorRect.new()
+	ntrack.color = Color(UI.OUTLINE, 0.85)
+	ntrack.custom_minimum_size = Vector2(168, 8)
+	nitro_fill = ColorRect.new()
+	nitro_fill.size = Vector2(0, 8)
+	ntrack.add_child(nitro_fill)
+	v.add_child(ntrack)
+	v.add_child(UI.spacer(6))
+	var nl := UI.hbox(6)
+	nl.add_child(UI.text("NITRO", 12, UI.ACCENT, 600))
+	nl.add_child(UI.keycap("Q"))
+	v.add_child(nl)
+
+
+## Your racer's face, rendered live in a tiny 3D stage of its own.
 func _build_portrait() -> void:
 	var vp := SubViewport.new()
 	vp.size = Vector2i(128, 128)
@@ -189,60 +322,52 @@ func _build_portrait() -> void:
 	stage.add_child(sun)
 	sun.look_at_from_position(Vector3(1.5, 2.5, -2.5), Vector3(0, 1, 0), Vector3.UP)
 	var frame := Panel.new()
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(race.player.color.darkened(0.35), 0.85)
-	sb.border_color = Color.WHITE
-	sb.set_border_width_all(4)
-	sb.set_corner_radius_all(48)
-	frame.add_theme_stylebox_override("panel", sb)
-	frame.size = Vector2(96, 96)
-	frame.position = Vector2(16, 276)
+	var fsb := UI.box(Color(UI.RAISED, 0.92), 8, UI.OUTLINE, 3)
+	fsb.shadow_color = Color(0, 0, 0, 0.55)
+	fsb.shadow_size = 1
+	fsb.shadow_offset = Vector2(4, 4)
+	frame.add_theme_stylebox_override("panel", fsb)
+	frame.size = Vector2(72, 72)
+	frame.position = Vector2(M, 480 - M - 92 - 8 - 72)
 	frame.clip_contents = true
+	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(frame)
+	_widgets.append(frame)
 	var tr := TextureRect.new()
 	tr.texture = vp.get_texture()
 	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	tr.size = Vector2(96, 96)
+	tr.size = Vector2(72, 72)
+	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	frame.add_child(tr)
-	speech_panel = Panel.new()
-	var sp := StyleBoxFlat.new()
-	sp.bg_color = Color(1, 1, 1, 0.95)
-	sp.set_corner_radius_all(12)
-	sp.border_color = race.player.color
-	sp.set_border_width_all(3)
-	speech_panel.add_theme_stylebox_override("panel", sp)
-	speech_panel.position = Vector2(118, 296)
-	speech_panel.size = Vector2(190, 40)
-	speech_panel.visible = false
-	root.add_child(speech_panel)
-	speech_label = Retro.label("", 15, Color(0.1, 0.1, 0.2), 0)
-	speech_label.label_settings.shadow_color = Color(0, 0, 0, 0)
-	speech_label.position = Vector2(10, 9)
-	speech_panel.add_child(speech_label)
+	# Paint stripe: your kart's colour.
+	var stripe := ColorRect.new()
+	stripe.color = race.player.color
+	stripe.size = Vector2(72, 3)
+	stripe.position = Vector2(0, 69)
+	frame.add_child(stripe)
+	# Speech: what your racer just said, in a comic balloon pointing at the portrait.
+	speech_balloon = UI.Balloon.new()
+	speech_balloon.tail_left = true
+	speech_balloon.font_size = 14
+	speech_balloon.max_w = 300.0
+	speech_balloon.position = Vector2(M + 72 + 22, frame.position.y + 14)
+	root.add_child(speech_balloon)
 
 
-func speech(text: String, _c: Color) -> void:
-	speech_label.text = text
-	speech_panel.size.x = speech_label.get_minimum_size().x + 22.0
-	speech_panel.visible = true
-	speech_panel.scale = Vector2.ONE * 0.4
-	speech_panel.pivot_offset = Vector2(0, 20)
-	create_tween().tween_property(speech_panel, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	_speech_t = 2.0
+# ---------------------------------------------------------------- per frame
 
-
-func _place(l: Label, pos: Vector2) -> Label:
-	l.position = pos
-	root.add_child(l)
-	return l
+static func ordinal_suffix(n: int) -> String:
+	if n % 100 in [11, 12, 13]:
+		return "th"
+	match n % 10:
+		1: return "st"
+		2: return "nd"
+		3: return "rd"
+	return "th"
 
 
 static func ordinal(n: int) -> String:
-	match n:
-		1: return "1st"
-		2: return "2nd"
-		3: return "3rd"
-	return "%dth" % n
+	return "%d%s" % [n, ordinal_suffix(n)]
 
 
 static func fmt_time(t: float) -> String:
@@ -251,55 +376,57 @@ static func fmt_time(t: float) -> String:
 	return "%d:%05.2f" % [m, s]
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if race == null or race.player == null:
 		return
 	var p := race.player
 	if portrait_rig and p.rig:
 		portrait_rig.mirror(p.rig)
-		portrait_rig.animate(_delta)
+		portrait_rig.animate(delta)
 	if _speech_t > 0.0:
-		_speech_t -= _delta
+		_speech_t -= delta
 		if _speech_t <= 0.0:
-			speech_panel.visible = false
-	lap_label.text = "LAP %d/%d" % [clampi(p.raw_lap, 1, race.laps), race.laps]
-	time_label.text = fmt_time(race.race_time)
+			speech_balloon.hide_now()
+	if race.mode == "battle":
+		lap_label.text = str(p.score)
+		time_label.text = fmt_time(race.battle_left)
+	else:
+		lap_label.text = "%d/%d" % [clampi(p.raw_lap, 1, race.laps), race.laps]
+		time_label.text = fmt_time(race.race_time)
+	if not split:
+		ink.strength = clampf(p.ink_time / 1.2, 0.0, 1.0)
 	if p.place != _last_place:
 		_last_place = p.place
-		place_label.text = ordinal(p.place)
-		var c := Color.WHITE
-		match p.place:
-			1: c = Color(1, 0.85, 0.15)
-			2: c = Color(0.85, 0.88, 0.95)
-			3: c = Color(0.95, 0.6, 0.3)
-		place_label.label_settings.font_color = c
-		place_label.scale = Vector2.ONE * 1.35
-		create_tween().tween_property(place_label, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	place_of.text = "/ %d" % race.karts.size()
-	speed_label.text = "%d KM/H" % int(absf(p.speed) * 3.6)
-	nitro_fill.size.x = 178.0 * p.nitro / 100.0
-	nitro_fill.color = Color(0.3, 0.8, 1.0) if not p.nitro_active else Color(1, 1, 1)
-	# Drift charge bar takes the spark colour.
+		place_label.text = str(p.place)
+		place_suffix.text = ordinal_suffix(p.place).to_upper()
+		# A changed number gets a short pop; nothing loops.
+		place_label.pivot_offset = place_label.size * 0.5
+		place_label.scale = Vector2.ONE * 1.18
+		create_tween().tween_property(place_label, "scale", Vector2.ONE, 0.2).set_trans(UI.TRANS).set_ease(Tween.EASE_OUT)
+	place_of.text = "of %d" % race.karts.size()
+	speed_label.text = str(int(absf(p.speed) * 3.6))
+	nitro_fill.size.x = 168.0 * p.nitro / 100.0
+	nitro_fill.color = UI.TEXT if p.nitro_active else Color(0.35, 0.8, 1.0)
 	if p.drifting:
 		var tier := -1
 		for i in Kart.DRIFT_TIERS.size():
 			if p.drift_charge >= Kart.DRIFT_TIERS[i]:
 				tier = i
-		drift_bar.size.x = 184.0 * clampf(p.drift_charge / Kart.DRIFT_TIERS[2], 0.0, 1.0)
-		drift_bar.color = Kart.TIER_COLORS[tier] if tier >= 0 else Color(0.8, 0.8, 0.8)
+		drift_fill.size.x = 168.0 * clampf(p.drift_charge / Kart.DRIFT_TIERS[2], 0.0, 1.0)
+		drift_fill.color = Kart.TIER_COLORS[tier] if tier >= 0 else UI.TEXT_2
 	else:
-		drift_bar.size.x = 0.0
-	# Item slot
+		drift_fill.size.x = 0.0
 	if p.item_roll > 0.0:
-		item_icon.visible = true
+		item_hint.visible = false
 	elif p.item != "":
-		var info: Array = Items.INFO[p.item]
-		item_icon.visible = true
-		item_icon.color = info[1]
-		item_name.text = info[0] + "  [E]"
+		if item_icon.item != p.item:
+			item_icon.show_item(p.item)
+		item_name.text = String(Items.INFO[p.item][0])
+		item_hint.visible = true
 	else:
-		item_icon.visible = false
-		item_name.text = ""
+		if item_icon.item != "":
+			item_icon.show_item("")
+		item_hint.visible = false
 
 
 func roulette_tick(delta: float) -> void:
@@ -307,11 +434,16 @@ func roulette_tick(delta: float) -> void:
 	if _roulette_t > 0.07:
 		_roulette_t = 0.0
 		_roulette_i = (_roulette_i + 1) % Items.INFO.size()
-		var key: String = Items.INFO.keys()[_roulette_i]
-		item_icon.color = Items.INFO[key][1]
-		item_name.text = Items.INFO[key][0]
+		item_icon.show_item(Items.INFO.keys()[_roulette_i])
 		Sfx.play("roulette")
 
+
+func speech(text: String, _c: Color) -> void:
+	speech_balloon.say(text, 60.0)
+	_speech_t = 2.2
+
+
+# ---------------------------------------------------------------- callouts (the loud part)
 
 ## A wacky word anywhere on the HUD. life < 0 keeps it until it is exploded.
 func wacky(text: String, c: Color, font_size: int, center: Vector2, life := 1.1,
@@ -367,37 +499,150 @@ func popup(text: String, c: Color) -> void:
 	Sfx.play("callout_big" if big else "callout", variant)
 
 
-func _panel(size: Vector2) -> Panel:
-	var p := Panel.new()
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.04, 0.06, 0.22, 0.88)
-	sb.border_color = Color(1, 0.85, 0.2)
-	sb.set_border_width_all(5)
-	sb.set_corner_radius_all(18)
-	p.add_theme_stylebox_override("panel", sb)
-	p.size = size
-	p.position = (Vector2(854, 480) - size) * 0.5
-	return p
+# ---------------------------------------------------------------- intro cutscene cards
 
+## Split-screen: the shared HUD keeps only pause and results; SplitHud does the rest.
+func set_split(on: bool) -> void:
+	split = on
+	_hide_widgets(on)
+
+
+func _hide_widgets(hide: bool) -> void:
+	for w in _widgets:
+		w.visible = not hide and not split
+	if hide:
+		speech_balloon.hide_now()
+
+
+func begin_intro() -> void:
+	_hide_widgets(true)
+	_intro_layer = Control.new()
+	_intro_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_intro_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_intro_layer)
+	var skip := UI.hints([["Enter", "Skip"]])
+	skip.position = Vector2(854 - 24 - 84, 480 - 24 - 20)
+	_intro_layer.add_child(skip)
+	_intro_balloon = UI.Balloon.new()
+	_intro_balloon.font_size = 22
+	_intro_balloon.max_w = 560.0
+	_intro_balloon.tail_x = 0.5
+	_intro_layer.add_child(_intro_balloon)
+
+
+func end_intro() -> void:
+	if _intro_layer:
+		_intro_layer.queue_free()
+		_intro_layer = null
+		_intro_balloon = null
+	_hide_widgets(false)
+
+
+func _swap_intro_card(c: Control) -> void:
+	if _intro_card and is_instance_valid(_intro_card):
+		_intro_card.queue_free()
+	_intro_card = c
+	_intro_layer.add_child(c)
+	UI.enter(c)
+
+
+func intro_title(title: String, caption: String) -> void:
+	if _intro_layer == null:
+		return
+	var c := UI.plate(14)
+	c.position = Vector2(24, 480 - 24 - 92)
+	var v := UI.vbox(2)
+	c.add_child(v)
+	v.add_child(UI.text(title.to_upper(), 34, UI.ACCENT, 600))
+	v.add_child(UI.text(caption, 14, UI.TEXT, 500))
+	_swap_intro_card(c)
+
+
+## Lower third for one racer: colour stripe, name and number, their line, who they are.
+func intro_card(name: String, quote: String, caption: String, color: Color, number: int) -> void:
+	if _intro_layer == null:
+		return
+	# TV-style lower third: racer-colour flash, name, number and who they are.
+	var c := UI.plate(10)
+	c.position = Vector2(24, 480 - 24 - 72)
+	var h := UI.hbox(12)
+	c.add_child(h)
+	var stripe := ColorRect.new()
+	stripe.color = color
+	stripe.custom_minimum_size = Vector2(10, 0)
+	h.add_child(stripe)
+	var v := UI.vbox(0)
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	var top := UI.hbox(10)
+	top.add_child(UI.text(name.to_upper(), 26, UI.TEXT, 600))
+	if number > 0:
+		var n := UI.text("#%02d" % number, 18, UI.ACCENT, 600)
+		n.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		top.add_child(n)
+	v.add_child(top)
+	v.add_child(UI.text(caption, 13, UI.TEXT_2, 500))
+	h.add_child(v)
+	_swap_intro_card(c)
+	# Their catchphrase, typed out in a big balloon above their head.
+	if _intro_balloon:
+		_intro_balloon.say(quote, 38.0)
+		var b := _intro_balloon.size
+		_intro_balloon.position = Vector2(427.0 - b.x * 0.5, maxf(16.0, 104.0 - b.y))
+
+
+# ---------------------------------------------------------------- pause
 
 func set_paused(p: bool) -> void:
 	if p:
-		pause_panel = _panel(Vector2(360, 170))
-		root.add_child(pause_panel)
-		var t := Retro.label("PAUSED", 48, Color(1, 0.85, 0.2), 10)
-		t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		t.size = Vector2(360, 60)
-		t.position = Vector2(0, 18)
-		pause_panel.add_child(t)
-		var h := Retro.label("[ESC] Resume     [M] Menu", 16, Color.WHITE, 6)
-		h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		h.size = Vector2(360, 30)
-		h.position = Vector2(0, 110)
-		pause_panel.add_child(h)
-	elif pause_panel:
-		pause_panel.queue_free()
-		pause_panel = null
+		pause_layer = Control.new()
+		pause_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		root.add_child(pause_layer)
+		var dim := ColorRect.new()
+		dim.color = Color(UI.DEEP, 0.6)
+		dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		pause_layer.add_child(dim)
+		_show_pause_card()
+	elif pause_layer:
+		pause_layer.queue_free()
+		pause_layer = null
 
+
+func _show_pause_card(focus_settings := false) -> void:
+	var card := UI.card(20)
+	card.custom_minimum_size.x = 300
+	card.position = Vector2(427 - 150 - 20, 112)
+	pause_layer.add_child(card)
+	var v := UI.vbox(4)
+	card.add_child(v)
+	var td: Dictionary = race.td
+	v.add_child(UI.header("Paused", "%s  ·  lap %d of %d" % [td["name"], clampi(race.player.raw_lap, 1, race.laps), race.laps]))
+	v.add_child(UI.spacer(12))
+	var resume := UI.Row.new("Resume", 40)
+	resume.primary = true
+	resume.pressed.connect(func() -> void: action.emit("resume"))
+	v.add_child(resume)
+	v.add_child(UI.spacer(4))
+	var restart := UI.Row.new("Restart race", 36)
+	restart.pressed.connect(func() -> void: action.emit("restart"))
+	v.add_child(restart)
+	var settings := UI.Row.new("Settings", 36)
+	settings.pressed.connect(func() -> void:
+		card.queue_free()
+		var panel := SettingsPanel.new()
+		panel.position = Vector2(427 - 308, 40)
+		pause_layer.add_child(panel)
+		panel.closed.connect(func() -> void:
+			panel.queue_free()
+			_show_pause_card(true)))
+	v.add_child(settings)
+	var quit := UI.Row.new("Quit to menu", 36)
+	quit.pressed.connect(func() -> void: action.emit("menu"))
+	v.add_child(quit)
+	UI.enter(card)
+	UI.focus.call_deferred(settings if focus_settings else resume)
+
+
+# ---------------------------------------------------------------- podium and results
 
 ## Hide the racing HUD for the podium ceremony; callouts stay.
 func enter_podium() -> void:
@@ -410,46 +655,191 @@ func enter_podium() -> void:
 	_popup_words.clear()
 
 
-## Compact results board that slides in on the right during the podium ceremony.
+## Results board for the right side of the podium shot: gaps to the winner, your row raised.
+## Battles list hits; cup races list points and the running total.
 func show_results(rows: Array) -> void:
-	const W := 292.0
-	results = _panel(Vector2(W, 388))
-	results.position = Vector2(854 - W - 14, 46)
-	root.add_child(results)
-	var t := Retro.label("RESULTS", 30, Color(1, 0.85, 0.2), 9)
-	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	t.size = Vector2(W, 40)
-	t.position = Vector2(0, 8)
-	results.add_child(t)
+	const W := 300.0
+	var card := UI.card(20)
+	card.custom_minimum_size.x = W
+	card.position = Vector2(854 - M - W, M)
+	root.add_child(card)
+	results = card
+	var v := UI.vbox(0)
+	card.add_child(v)
+	var td: Dictionary = race.td
+	var gp := race.mode == "gp"
+	var final: bool = gp and bool(race.opts.get("gp_final", false))
+	var title := "Results"
+	var sub := "%s  ·  %d %s" % [td["name"], race.laps, "lap" if race.laps == 1 else "laps"]
+	if race.mode == "battle":
+		sub = "%s  ·  2 minutes" % td["name"]
+	elif gp:
+		title = "Final standings" if final else "Standings"
+		sub = "%s  ·  race %d of %d" % [race.opts.get("cup_name", ""), int(race.opts.get("gp_race", 1)), int(race.opts.get("gp_races", 1))]
+	v.add_child(UI.header(title, sub))
+	v.add_child(UI.spacer(12))
+	var lead: float = rows[0]["time"] if rows.size() > 0 else 0.0
 	for i in rows.size():
 		var r: Dictionary = rows[i]
-		var col: Color = Color(1, 1, 0.4) if r["player"] else Color.WHITE
-		var y := 54 + i * 34
-		var pl := Retro.label(ordinal(r["place"]), 18, col, 6)
-		pl.position = Vector2(16, y)
-		results.add_child(pl)
-		var sw := ColorRect.new()
-		sw.color = r["color"]
-		sw.size = Vector2(14, 14)
-		sw.position = Vector2(66, y + 7)
-		results.add_child(sw)
-		var nm := Retro.label(r["short"] + (" (YOU)" if r["player"] else ""), 16, col, 6)
-		nm.position = Vector2(88, y + 2)
-		results.add_child(nm)
-		var tm := Retro.label(fmt_time(r["time"]), 16, col, 6)
+		var row := PanelContainer.new()
+		var you: bool = r["player"]
+		var sb := UI.box(UI.ACCENT if you else Color(0, 0, 0, 0), 3, UI.OUTLINE if you else Color(0, 0, 0, 0), 2 if you else 0)
+		sb.skew = Vector2(0.25, 0) if you else Vector2.ZERO
+		sb.content_margin_left = 8
+		sb.content_margin_right = 8
+		row.add_theme_stylebox_override("panel", sb)
+		row.custom_minimum_size.y = 28
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var h := UI.hbox(10)
+		row.add_child(h)
+		var ink_c := UI.ON_ACCENT if you else UI.TEXT
+		var pl := UI.text(str(i + 1 if gp else r["place"]), 15, UI.ACCENT if not you else ink_c, 600, not you)
+		pl.label_settings.outline_size = 0 if you else pl.label_settings.outline_size
+		pl.custom_minimum_size.x = 18
+		pl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		pl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		h.add_child(pl)
+		var dot := Panel.new()
+		dot.add_theme_stylebox_override("panel", UI.box(r["color"], 4, Color(0, 0, 0, 0), 0))
+		dot.custom_minimum_size = Vector2(8, 8)
+		dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		h.add_child(dot)
+		var nm := UI.text(r["short"], 14, ink_c, 500, not you)
+		nm.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		h.add_child(nm)
+		if you:
+			var tag := UI.text("YOU" if race.humans.size() < 2 else "P%d" % (race.humans.find(_kart_for(r)) + 1), 11, ink_c, 500, false)
+			tag.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			h.add_child(tag)
+		var fill := Control.new()
+		fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		h.add_child(fill)
+		var figure := ""
+		if r.has("score"):
+			figure = "%d %s" % [r["score"], "hit" if int(r["score"]) == 1 else "hits"]
+		elif r.has("points"):
+			var gained := UI.text("+%d" % r["points"], 12, ink_c if you else UI.TEXT_2, 500, false)
+			gained.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			h.add_child(gained)
+			figure = "%d pts" % r["total"]
+		else:
+			var t: float = r["time"]
+			figure = fmt_time(t) if r["place"] == 1 else "+%.2f" % (t - lead)
+		var tm := UI.text(figure, 14, ink_c, 500, not you)
+		tm.custom_minimum_size.x = 56 if r.has("points") else 0
 		tm.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		tm.size = Vector2(90, 26)
-		tm.position = Vector2(W - 106, y + 2)
-		results.add_child(tm)
-	var h := Retro.label("[ENTER] Again  [N] Next  [M] Menu", 13, Color(0.8, 0.95, 1.0), 5)
-	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	h.size = Vector2(W, 22)
-	h.position = Vector2(0, 388 - 30)
-	results.add_child(h)
-	results.visible = true
-	var end_x := results.position.x
-	results.position.x = 880.0
-	results.rotation = 0.25
-	var tw := create_tween().set_parallel()
-	tw.tween_property(results, "position:x", end_x, 0.55).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	tw.tween_property(results, "rotation", 0.0, 0.7).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
+		tm.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		h.add_child(tm)
+		v.add_child(row)
+	v.add_child(UI.spacer(16))
+	var first: UI.Row
+	if gp:
+		first = UI.Row.new("See trophy" if final else "Next race", 40)
+		first.primary = true
+		first.pressed.connect(func() -> void: action.emit("continue"))
+		v.add_child(first)
+		v.add_child(UI.spacer(4))
+		var quit := UI.Row.new("Quit cup", 36)
+		quit.pressed.connect(func() -> void: action.emit("menu"))
+		v.add_child(quit)
+	else:
+		first = UI.Row.new("Race again" if race.mode != "battle" else "Battle again", 40)
+		first.primary = true
+		first.pressed.connect(func() -> void: action.emit("restart"))
+		v.add_child(first)
+		v.add_child(UI.spacer(4))
+		var pair := UI.hbox(4)
+		v.add_child(pair)
+		if race.mode == "race":
+			var nxt := UI.Row.new("Next track", 36)
+			nxt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			nxt.pressed.connect(func() -> void: action.emit("next"))
+			pair.add_child(nxt)
+		var menu := UI.Row.new("Main menu", 36)
+		menu.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		menu.pressed.connect(func() -> void: action.emit("menu"))
+		pair.add_child(menu)
+	UI.enter(card)
+	UI.focus.call_deferred(first)
+
+
+func _kart_for(r: Dictionary) -> Kart:
+	for k in race.karts:
+		if int(race.kart_ri[k]) == int(r["ri"]):
+			return k
+	return null
+
+
+## Time trial board: each lap, the total and how it compares with the record.
+func show_tt_results(lap_times: Array, total: float, old_best: float, record: bool) -> void:
+	_hide_widgets(true)
+	const W := 300.0
+	var card := UI.card(20)
+	card.custom_minimum_size.x = W
+	card.position = Vector2(427 - W * 0.5 - 20, 60)
+	root.add_child(card)
+	results = card
+	var v := UI.vbox(0)
+	card.add_child(v)
+	var td: Dictionary = race.td
+	v.add_child(UI.header("Time trial", "%s%s" % [td["name"], "  ·  mirror" if race.mirror else ""]))
+	v.add_child(UI.spacer(12))
+	var best_lap := INF
+	for t: float in lap_times:
+		best_lap = minf(best_lap, t)
+	for i in lap_times.size():
+		var h := UI.hbox(10)
+		h.add_child(UI.text("Lap %d" % (i + 1), 14, UI.TEXT_2, 500, false))
+		var fill := Control.new()
+		fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		h.add_child(fill)
+		var t: float = lap_times[i]
+		h.add_child(UI.text(fmt_time(t), 14, UI.ACCENT if t == best_lap else UI.TEXT, 500, false))
+		v.add_child(h)
+	v.add_child(UI.spacer(8))
+	var tot := UI.hbox(10)
+	tot.add_child(UI.text("TOTAL", 16, UI.ACCENT, 600))
+	var f2 := Control.new()
+	f2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tot.add_child(f2)
+	tot.add_child(UI.text(fmt_time(total), 22, UI.TEXT, 600))
+	v.add_child(tot)
+	var note := "First run on this track" if old_best == INF else ("%.2f faster than your record" % (old_best - total) if record else "+%.2f behind your record" % (total - old_best))
+	v.add_child(UI.text(note, 12, UI.TEXT_2, 500, false))
+	v.add_child(UI.spacer(16))
+	var again := UI.Row.new("Race the ghost", 40)
+	again.primary = true
+	again.pressed.connect(func() -> void: action.emit("restart"))
+	v.add_child(again)
+	v.add_child(UI.spacer(4))
+	var menu := UI.Row.new("Main menu", 36)
+	menu.pressed.connect(func() -> void: action.emit("menu"))
+	v.add_child(menu)
+	UI.enter(card)
+	UI.focus.call_deferred(again)
+	if record:
+		wacky("NEW RECORD!", Color(1, 0.85, 0.2), 46, Vector2(427, 40), 2.6, WackyText.Style.SLAM, true)
+
+
+## Ink Splat: dark blots that cover part of the screen and drip away.
+class InkBlots extends Control:
+	var strength := 0.0:
+		set(v):
+			if absf(v - strength) > 0.01 or (v == 0.0 and strength != 0.0):
+				strength = v
+				queue_redraw()
+	const SPOTS := [[0.3, 0.42, 92.0], [0.62, 0.35, 70.0], [0.5, 0.62, 110.0], [0.2, 0.7, 60.0], [0.8, 0.6, 80.0]]
+
+	func _draw() -> void:
+		if strength <= 0.0:
+			return
+		var c := Color(0.08, 0.06, 0.14, 0.92)
+		for s: Array in SPOTS:
+			var p := Vector2(size.x * float(s[0]), size.y * float(s[1]) + (1.0 - strength) * 60.0)
+			var r: float = float(s[2]) * strength
+			draw_circle(p, r, c)
+			for i in 7:
+				var a := TAU * i / 7.0 + float(s[0]) * 9.0
+				draw_circle(p + Vector2(cos(a), sin(a)) * r * 0.95, r * 0.28, c)
+			draw_rect(Rect2(p + Vector2(-r * 0.15, 0), Vector2(r * 0.3, r * 1.3)), c)
