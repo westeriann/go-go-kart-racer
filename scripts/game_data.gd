@@ -86,6 +86,14 @@ const RACERS := [
 		"lines": {"taunt": ["Overtake complete.", "Lag detected. Yours."], "hurt": ["Critical hit!", "Bzzrt!"],
 			"happy": ["High score!"], "angry": ["Target locked."], "boost": ["Overclocking!"],
 			"win": ["GAME CLEAR."], "lose": ["Insert coin to continue."]}},
+	{"name": "Gus", "full": "Gus Gearbox", "color": Color(0.38, 0.48, 0.3), "accent": Color(0.95, 0.55, 0.12),
+		"speed": 1.0, "accel": 1.0, "handling": 1.06, "weight": 1.2, "blurb": "Knows every back road",
+		"quote": "Roads are more of a suggestion.", "locked": "racer_gus",
+		"head": "big", "style": "cap", "hair": Color(0.85, 0.45, 0.15), "skin": Color(0.92, 0.72, 0.58),
+		"pitch": 0.8, "aggro": 0.35, "drifty": 0.6, "patience": 0.7, "cutter": 1.0,
+		"lines": {"taunt": ["See you at the merge!", "Shortcut, kid."], "hurt": ["My suspension!", "Ow, my back!"],
+			"happy": ["Smooth as gravel!"], "angry": ["Now you've done it."], "boost": ["Hold onto your hat!"],
+			"win": ["Back roads never lie."], "lose": ["Should've cut the corner."]}},
 ]
 
 ## Racers on the starting grid of every race: the first eight (the hidden ones only
@@ -111,7 +119,7 @@ const TRACKS := [
 		"road": Color(0.42, 0.4, 0.42), "wall_a": Color(0.92, 0.12, 0.12), "wall_b": Color(1, 1, 1),
 		"sun_color": Color(1.0, 0.88, 0.72), "sun_energy": 1.15, "sun_rot": Vector3(-38, 140, 0),
 		"ambient": Color(0.7, 0.62, 0.72), "ambient_energy": 0.75, "night": false, "music": 1,
-		"shortcut": [0.22, 0.45, "palms", "Palm Grove", "sand"],
+		"shortcut": [0.23, 0.46, "palms", "Palm Grove", "sand"],
 		"features": [["boardwalk", 0.5, 60.0], ["patch", 0.1, 34.0, "sand", -7.0, -1.5], ["lighthouse"], ["shipwreck"]],
 	},
 	{
@@ -175,7 +183,7 @@ const TRACKS := [
 		"sun_color": Color(1.0, 0.93, 0.95), "sun_energy": 1.1, "sun_rot": Vector3(-45, 60, 0),
 		"ambient": Color(0.85, 0.7, 0.85), "ambient_energy": 0.8, "night": false, "music": 5,
 		"hazards": [["conveyor", 0.28, 32.0, 6.5], ["conveyor", 0.7, 32.0, -6.5]],
-		"shortcut": [0.49, 0.72, "gumdrop", "Gumdrop Alley", "wafer"],
+		"shortcut": [0.50, 0.73, "gumdrop", "Gumdrop Alley", "wafer"],
 		"features": [["bumpers", 0.11], ["river", 0.44, 18.0], ["patch", 0.82, 26.0, "caramel", 0.0, 7.0], ["cake"]],
 	},
 	{
@@ -218,7 +226,7 @@ const TRACKS := [
 		"sun_color": Color(1.0, 0.6, 0.4), "sun_energy": 0.85, "sun_rot": Vector3(-15, 250, 0),
 		"ambient": Color(0.55, 0.42, 0.62), "ambient_energy": 0.8, "night": true, "music": 7,
 		"hazards": [["ghost", 0.36], ["ghost", 0.71]],
-		"shortcut": [0.52, 0.75, "crypt", "Graveyard Path", "graves"],
+		"shortcut": [0.17, 0.40, "crypt", "Graveyard Path", "graves"],
 		"features": [["tunnel", 0.43, 36.0, "haunted"], ["patch", 0.15, 30.0, "mud", 0.0, 7.0], ["moon_green"]],
 	},
 ]

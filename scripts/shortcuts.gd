@@ -105,7 +105,7 @@ static func _rails(tr: Track, fr: Array, look: Dictionary) -> void:
 		var keep: Array = []
 		var was := false
 		for i in fr.size() - 1:
-			var k := tr.dist_to_track(bot_in[i]) > Track.EDGE - 2.0 and tr.dist_to_track(bot_in[i + 1]) > Track.EDGE - 2.0
+			var k := tr.dist_to_track(bot_in[i]) > Track.EDGE - 1.0 and tr.dist_to_track(bot_in[i + 1]) > Track.EDGE - 1.0
 			keep.append(k)
 			# Gate posts where each rail starts and ends.
 			if k != was:
@@ -318,16 +318,17 @@ static func _dress_lake(tr: Track, fr: Array) -> void:
 static func _dress_gumdrop(tr: Track, fr: Array) -> void:
 	# Gumdrops in the lane bounce you off, so you weave between them.
 	var cols := [Color(1.0, 0.25, 0.35), Color(0.35, 0.9, 0.35), Color(1.0, 0.8, 0.2), Color(0.55, 0.4, 1.0)]
-	var spots := _over(tr, fr, 22.0)
+	var spots := _over(tr, fr, 14.0)
 	for i in spots.size():
 		if i == 0 or i == spots.size() - 1:
 			continue
 		var p: Vector3 = spots[i][0]
 		var r: Vector3 = spots[i][1]
-		var at := p + r * (1.6 if i % 2 == 0 else -1.6)
-		tr.bumpers.append([at, 1.2])
+		# Near the rails, alternating sides: a clean line through the middle stays open.
+		var at := p + r * (2.6 if i % 2 == 0 else -2.6)
+		tr.bumpers.append([at, 0.9])
 		var m := Retro.mat(cols[i % cols.size()], Retro.noise_tex(Color(1, 1, 1), 0.08, 16, 90 + i), Vector3.ONE, true)
-		TrackFeatures._mi(tr, tr._ball(1.2, 1.9, 8, 4), m, Transform3D(Basis(), at + Vector3.UP * 0.45))
+		TrackFeatures._mi(tr, tr._ball(0.95, 1.6, 8, 4), m, Transform3D(Basis(), at + Vector3.UP * 0.4))
 	# Lollipops outside.
 	var stick := Retro.mat(Color(0.97, 0.95, 0.92))
 	var candy := Retro.two_sided(Retro.mat(Color.WHITE, Retro.swirl_tex(Color(1.0, 0.4, 0.6), Color(1.0, 0.95, 0.95))))

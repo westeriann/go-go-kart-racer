@@ -61,6 +61,18 @@ var shrink_time := 0.0
 var ink_time := 0.0
 ## On an ice patch: velocity lags behind where the kart points.
 var on_ice := false
+## In a shortcut lane (set by Race each frame).
+var on_shortcut := false
+## Per-race stats that challenges read.
+var times_hit := 0
+var items_used := 0
+var tricks := 0
+var bumps := 0
+var rings_hit := 0
+var shortcut_laps := 0
+var shortcut_this_lap := false
+var drift_time := 0.0
+var best_drift := 0.0
 var _ice_h := Vector3.ZERO
 ## Sideways push from conveyor belts, in m/s along right().
 var push := 0.0
@@ -191,6 +203,7 @@ func spin_out() -> bool:
 		react("happy", 0.6)
 		return false
 	spin_time = 1.1
+	times_hit += 1
 	react("hurt")
 	drifting = false
 	drift_charge = 0.0
@@ -228,6 +241,7 @@ func _physics_process(delta: float) -> void:
 			drift_dir = 1 if in_steer > 0.0 else -1
 			drift_charge = 0.0
 			drift_tier = -1
+			drift_time = 0.0
 	elif drift_pressed and airtime > 0.05 and trick_time < 0.0 and not trick_done and spin_time <= 0.0:
 		trick_time = 0.0
 		if is_player:
@@ -242,6 +256,8 @@ func _physics_process(delta: float) -> void:
 			# Sparks charge with time, faster the harder you work the stick either way.
 			if grounded:
 				drift_charge += delta * (0.8 + 0.55 * absf(in_steer))
+			drift_time += delta
+			best_drift = maxf(best_drift, drift_time)
 			add_nitro(5.0 * delta)
 			var tier := _tier_for(drift_charge)
 			if tier != drift_tier:
@@ -408,6 +424,7 @@ func _on_land() -> void:
 		trick_done = false
 		apply_boost(0.8, 1.38)
 		add_nitro(20.0)
+		tricks += 1
 		say("TRICK! +NITRO", Color(0.3, 1.0, 0.6))
 		react("happy", 0.5)
 		if is_player:

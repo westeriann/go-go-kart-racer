@@ -17,7 +17,7 @@ func _initialize() -> void:
 	for t: String in ["test_track_geometry", "test_mirror_and_hazards", "test_track_features", "test_announcer", "test_item_weights", "test_characters",
 			"test_drift_boost", "test_drift_steering", "test_speed_classes", "test_pixelation_and_units", "test_lap_logic", "test_settings_file", "test_save_and_unlocks", "test_tagline", "test_menu_screens",
 			"test_custom_kart", "test_intro", "test_new_items", "test_split_screen", "test_demo_and_attract",
-			"test_time_trial", "test_battle", "test_grand_prix"]:
+			"test_time_trial", "test_battle", "test_grand_prix", "test_shortcut_lanes", "test_challenges"]:
 		if await call(t) != true:
 			failed += 1
 			push_error("FAIL %s: did not finish" % t)
@@ -148,7 +148,8 @@ func test_menu_screens() -> bool:
 	await _frames(3)
 	var screen := Rect2(Vector2(-1, -1), Vector2(856, 482))
 	var opens := {"title": Callable(), "modes": menu._open_modes, "customize": menu._open_customize,
-		"howto": menu._open_howto, "settings": menu._open_settings, "records": menu._open_records}
+		"howto": menu._open_howto, "settings": menu._open_settings, "records": menu._open_records,
+		"challenges": menu._open_challenges}
 	for m: Array in Menu.MODES:
 		var key: String = m[0]
 		opens["setup " + key] = func() -> void: menu._push(menu._setup_screen(key))
@@ -472,6 +473,125 @@ func test_pixelation_and_units() -> bool:
 	_reset_settings()
 	return true
 
+## Every race track has a shortcut that leaves the road through a gap in the wall,
+## clearly runs outside it, is shorter than the road, and that AI karts can drive lap
+## after lap without getting stuck or losing their lap count.
+func test_shortcut_lanes() -> bool:
+	for ti in GameData.TRACKS.size():
+		var name: String = GameData.TRACKS[ti]["name"]
+		var tr := Track.new()
+		tr.build(GameData.TRACKS[ti])
+		check(tr.shortcuts.size() == 1, "%s has a shortcut" % name)
+		var s: Dictionary = tr.shortcuts[0]
+		var c: Curve3D = s["curve"]
+		check(float(s["length"]) < float(s["o1"]) - float(s["o0"]), "%s: the %s is shorter than the road" % [name, s["name"]])
+		var far := 0.0
+		for i in 21:
+			far = maxf(far, tr.dist_to_track(c.sample_baked(c.get_baked_length() * i / 20.0)))
+		check(far > Track.EDGE + Track.SC_HALF + 2.0, "%s: the lane really leaves the road (%.0f m out)" % [name, far])
+		var gaps := 0
+		var n := int(ceil(tr.length / Track.STEP))
+		for i in n:
+			var o := tr.length * i / n
+			if tr._wall_cut(tr.point_at(o) + tr.right_at(o) * float(s["side"]) * Track.EDGE):
+				gaps += 1
+		check(gaps >= 6, "%s: the wall opens at the fork and the merge (%d posts)" % [name, gaps])
+		check(not tr.shortcut_at(c.sample_baked(c.get_baked_length() * 0.5)).is_empty(), "%s: the lane middle counts as the shortcut" % name)
+		tr.free()
+	# Three laps with two karts forced through and the rest on the road: nobody gets
+	# stuck and every shortcut lap is counted.
+	for ti in [0, 5]:
+		var race := Race.new()
+		root.add_child(race)
+		race.setup(ti, 0, {"laps": 3, "autopilot": true, "no_hud": true, "seed": 7, "cc": 2})
+		var forced: Array[Kart] = [race.karts[0], race.karts[4]]
+		for k in race.karts:
+			(race.drivers[k] as AIDriver).force_shortcut = 1 if k in forced else 0
+		var frames := 0
+		while race.state != "results" and frames < 60 * 150:
+			await physics_frame
+			frames += 1
+		var resp := 0
+		var cut_laps := 0
+		for k in race.karts:
+			resp += k.respawns
+		for k in forced:
+			cut_laps += k.shortcut_laps
+		var name: String = GameData.TRACKS[ti]["name"]
+		print("  %s, 3 laps with two karts cutting: %d/8 finished, %d of 6 shortcut laps, %d respawns" % [name, race.finish_order.size(), cut_laps, resp])
+		check(race.finish_order.size() == 8, "%s: every kart finishes cutting through the shortcut" % name)
+		check(cut_laps == 6, "%s: every shortcut lap is counted" % name)
+		check(resp <= 1, "%s: nobody gets stuck in the lane" % name)
+		race.free()
+		await process_frame
+	return true
+
+
+## Challenge rules, stars on the memory card and what stars unlock.
+func test_challenges() -> bool:
+	check(Challenges.count() == 18 and Challenges.LIST.size() == GameData.TRACKS.size(), "three challenges on every track")
+	SaveData.reset()
+	var race := Race.new()
+	root.add_child(race)
+	race.setup(0, 0, {"laps": 3, "no_hud": true, "seed": 1, "cc": 2})
+	await process_frame
+	var k := race.player
+	check(not Challenges.met(["drift", 3.0, ""], k, 1, race), "no drift, no drift star")
+	k.best_drift = 3.2
+	check(Challenges.met(["drift", 3.0, ""], k, 6, race), "a 3 second drift counts in any place")
+	check(Challenges.met(["win", 2, ""], k, 1, race) and not Challenges.met(["win", 3, ""], k, 1, race), "win at a class counts only at that class or faster")
+	k.items_used = 1
+	check(not Challenges.met(["no_items", 0, ""], k, 1, race), "using an item spoils the no-items win")
+	k.shortcut_laps = 2
+	check(not Challenges.met(["shortcut", 0, ""], k, 2, race), "missing the shortcut on one lap fails it")
+	k.shortcut_laps = 3
+	check(Challenges.met(["shortcut", 0, ""], k, 3, race) and not Challenges.met(["shortcut", 0, ""], k, 4, race), "shortcut every lap needs a top 3")
+	k.times_hit = 1
+	check(not Challenges.met(["clean", 0, ""], k, 1, race), "a spin-out spoils the clean race")
+	race.laps = 2
+	check(not Challenges.met(["drift", 3.0, ""], k, 1, race), "races under 3 laps do not count")
+	race.laps = 3
+	k.lap_times = [21.0, 18.9]
+	check(not Challenges.met(["tt_lap", 19.0, ""], k, 1, race), "lap goals only count in Time Trial")
+	race.mode = "tt"
+	check(Challenges.met(["tt_lap", 19.0, ""], k, 1, race), "a Time Trial lap under the target counts")
+	race.mode = "race"
+	race.speed_class = 1
+	var res := Challenges.evaluate(race, k, 1)
+	check((res[0] as Array).size() == 2 and SaveData.stars.size() == 2, "a race can earn several stars at once")
+	check((res[1] as Array).is_empty() and not SaveData.is_unlocked("paint_ruby"), "two stars unlock nothing yet")
+	check((Challenges.evaluate(race, k, 1)[0] as Array).is_empty(), "a star is only earned once")
+	SaveData.stars.append("1_0")
+	race.track_index = 1
+	k.tricks = 3
+	res = Challenges.evaluate(race, k, 1)
+	check("paint_ruby" in res[1], "the third star unlocks Ruby Flake paint")
+	check(Challenges.stars_on(0) == 2 and Challenges.stars_on(1) == 1 + int(SaveData.has_star("1_1")) + int(SaveData.has_star("1_2")), "stars are counted per track")
+	for t in 6:
+		for i in 3:
+			if not SaveData.has_star(Challenges.key(t, i)):
+				SaveData.stars.append(Challenges.key(t, i))
+	SaveData.stars.erase("5_2")
+	race.track_index = 5
+	race.speed_class = 2
+	k.items_used = 0
+	res = Challenges.evaluate(race, k, 1)
+	check(SaveData.is_unlocked("racer_gus") and "paint_star" in res[1], "all 18 stars unlock Superstar paint, and Gus along the way")
+	SaveData.save()
+	SaveData.reset()
+	SaveData.load_file()
+	check(SaveData.stars.size() == 18, "stars survive a save and load")
+	var gus := -1
+	for i in GameData.RACERS.size():
+		if GameData.RACERS[i]["name"] == "Gus":
+			gus = i
+	check(gus >= GameData.GRID_RACERS and GameData.RACERS[gus]["locked"] == "racer_gus", "Gus is a hidden racer")
+	race.free()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(SaveData.path))
+	SaveData.reset()
+	await process_frame
+	return true
+
 func test_lap_logic() -> bool:
 	var race := Race.new()
 	root.add_child(race)
@@ -579,7 +699,7 @@ func test_track_features() -> bool:
 	var candy := Track.new()
 	root.add_child(candy)
 	candy.build(GameData.TRACKS[3])
-	check(candy.bumpers.size() == 5, "Candy Canyon has gumdrop bumpers")
+	check(candy.bumpers.size() > 5, "Candy Canyon has gumdrop bumpers, on the road and in Gumdrop Alley")
 	check(candy.surface_at(float(candy.patches[0][0]) + 4.0, 3.0) == "caramel", "Candy Canyon has a caramel patch")
 	candy.free()
 	var neon := Track.new()

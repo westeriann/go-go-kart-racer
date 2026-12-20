@@ -33,6 +33,8 @@ const PAINTS := [
 	["Midnight", Color(0.12, 0.13, 0.2)],
 	["Gold leaf", Color(1.0, 0.76, 0.18), "paint_gold"],
 	["Prism", Color(0.75, 0.45, 1.0), "paint_prism"],
+	["Ruby flake", Color(0.72, 0.04, 0.12), "paint_ruby"],
+	["Superstar", Color(1.0, 0.93, 0.5), "paint_star"],
 ]
 const TRIMS := [
 	["Factory", Color(0, 0, 0, 0)],

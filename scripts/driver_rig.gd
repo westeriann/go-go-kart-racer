@@ -280,6 +280,20 @@ func _build_style(hair: Material, dark: Material, skin: Material) -> void:
 			_box(head, Vector3(r * 2.0, 0.05, 0.04), Vector3(0, 0.22, -r - 0.03), Retro.glow(Color(0.3, 1.0, 0.5), 1.4))
 			_cone(head, 0.02, 0.02, 0.35, Vector3(r * 0.5, r + 0.3, 0), Retro.mat(Color(0.6, 0.6, 0.65)), 4)
 			_antenna_ball = _ball(head, 0.07, Vector3(r * 0.5, r + 0.5, 0), Retro.glow(Color(1.0, 0.3, 0.2), 3.0), false, 5)
+		"cap":
+			# A grease-stained mechanic's cap worn backwards, with goggles pushed up.
+			var cap := Retro.mat(Color(0.2, 0.35, 0.7))
+			_ball(head, r + 0.04, Vector3(0, 0.1, 0.02), cap, true, 8)
+			var bill := _box(head, Vector3(0.42, 0.05, 0.3), Vector3(0, r * 0.55, r + 0.08), cap)
+			bill.rotation.x = -0.25
+			_box(head, Vector3(0.1, 0.1, 0.04), Vector3(0.18, r * 0.75, r * 0.6), Retro.mat(Color(0.12, 0.1, 0.08)))
+			var strap := Retro.mat(Color(0.15, 0.12, 0.1))
+			_box(head, Vector3(r * 2.12, 0.07, r * 2.12), Vector3(0, r * 0.38, 0), strap)
+			var lens := Retro.glow(Color(1.0, 0.75, 0.3), 0.8)
+			for sx: float in [-1.0, 1.0]:
+				var g := _cone(head, 0.1, 0.1, 0.08, Vector3(sx * 0.14, r * 0.42, -r - 0.02), lens, 8)
+				g.rotation = Vector3(PI / 2, 0, 0)
+			_box(head, Vector3(0.5, 0.2, 0.14), Vector3(0, -0.22, -r + 0.05), hair)
 
 
 # ---------------------------------------------------------------- animate

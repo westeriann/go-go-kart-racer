@@ -111,6 +111,8 @@ class ItemIcon extends Control:
 class Minimap extends Control:
 	var race: Race
 	var pts := PackedVector2Array()
+	## Shortcut lanes, drawn dashed.
+	var lanes: Array[PackedVector2Array] = []
 	var _scale := 1.0
 	var _offset := Vector2.ZERO
 	var _min := Vector2.ZERO
@@ -129,6 +131,12 @@ class Minimap extends Control:
 		_offset = (size - span * _scale) * 0.5
 		for p in src:
 			pts.append(_map2(p))
+		for s: Dictionary in r.track.shortcuts:
+			var line := PackedVector2Array()
+			for f: Array in Shortcuts.frames(s["curve"], 6.0):
+				var q: Vector3 = f[0]
+				line.append(_map2(Vector2(q.x, q.z)))
+			lanes.append(line)
 
 	func _map2(p: Vector2) -> Vector2:
 		return (p - _min) * _scale + _offset
@@ -139,6 +147,9 @@ class Minimap extends Control:
 	func _draw() -> void:
 		draw_polyline(pts, Color(UI.DEEP, 0.6), 7.0, true)
 		draw_polyline(pts, Color(UI.TEXT_2, 0.9), 2.5, true)
+		for line in lanes:
+			for i in range(0, line.size() - 1, 2):
+				draw_line(line[i], line[i + 1], Color(UI.ACCENT, 0.85), 2.0, true)
 		for k in race.karts:
 			if k == race.player:
 				continue

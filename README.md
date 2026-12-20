@@ -83,6 +83,20 @@ Each track has its own road surface, landmarks and set pieces, not just a new co
 | Spooky Funhouse | Cobblestones | A tunnel through a haunted house with flickering lamps, a mud patch, ghosts that drift across the road, a ferris wheel, a green moon |
 | Battle Bowl | | A round arena for Battle mode |
 
+**Shortcuts:** every race track has one risky lane through a gap in the wall, on the inside
+of a big bend. It is shorter than the road but narrow and full of obstacles, so it pays off
+most if you carry a boost or nitro through it. The minimap shows it as a dashed yellow line,
+and the AI takes it now and then, more often when it has a boost to spend.
+
+| Track | Shortcut |
+|---|---|
+| Sunset Shores | Palm Grove: a sand path between palms and tiki torches |
+| Moonlit Gorge | Old Mine: a dirt track under timber mine frames and lanterns |
+| Frostbite Pass | Frozen Lake: slippery ice between snowbanks, past a fishing hut |
+| Candy Canyon | Gumdrop Alley: a wafer path with gumdrops that bounce you |
+| Neon Overdrive | Service Lane: a glowing grid under hologram hoops and server racks |
+| Spooky Funhouse | Graveyard Path: cobbles past gravestones and flickering lanterns |
+
 **Weather and time:** each track has its own default, or pick clear, rain, fog or snow, and
 day, dusk or night. In fog, the fog rolls in as the race goes on.
 
@@ -98,6 +112,22 @@ do not remove the memory card"). The Records screen shows trophies and best laps
 | All-Star Cup and Mirror mode | Win trophies in the Rocket and Comet Cups |
 | Gold Leaf paint | Win gold in any cup |
 | Prism paint | Win gold in the All-Star Cup |
+| Ruby Flake paint | Earn 3 challenge stars |
+| Gus Gearbox (racer) | Earn 9 challenge stars |
+| Superstar paint | Earn all 18 challenge stars |
+
+## Challenges
+
+Every track has three challenges, shown on the Challenges screen from the title menu. Each
+one earns a star the first time you clear it, and stars unlock the last three extras above.
+They count in single-player races and Grand Prix races of 3 or more laps; the lap-time
+challenges count in Time Trial. The race setup screen shows how many stars you have on the
+chosen track, and the results screen calls out each challenge you clear.
+
+Challenges include taking the shortcut every lap and finishing top 3, holding one drift for
+3 or 4 seconds, landing ramp tricks, bouncing off gumdrops, flying through boost hoops,
+finishing without a spin-out, winning without using an item, winning at 150cc or 200cc, and
+beating a lap time in Time Trial.
 
 ## How to drive fast
 
@@ -130,6 +160,9 @@ do not remove the memory card"). The Records screen shows trophies and best laps
 | Mimi Marsh | Bunny-ear headband | Sweet and sneaky |
 | Tango Tread | Afro and headphones | Laid-back; drifts a lot |
 | Nova Nitro | Alien in a glass dome | Robotic one-liners |
+
+Three more racers are hidden: King Krank, Pixel Unit-7 and Gus Gearbox, a mechanic in a
+backwards cap with goggles who goes for the shortcut more than anyone.
 
 Drivers blink, lean into turns, look into corners and glance at rivals beside them. They
 pump a fist after hitting someone, shake a fist when overtaken, see stars when spun out,
@@ -205,8 +238,10 @@ The test runner checks track geometry, item odds, drift and boost, lap counting,
 settings, kart customization and the intro. It checks that every menu screen has something
 selected, fits the 480p screen and returns the cursor when you go back. It covers each
 track's set pieces and surfaces, the save file and unlocks, the new items, split screen, the
-demo, time trial ghosts, battle scoring and a whole Grand Prix. It also runs a full 1-lap AI
-race on each track.
+demo, time trial ghosts, battle scoring and a whole Grand Prix. It checks that every shortcut
+leaves the road through a wall gap and that AI karts can drive it lap after lap, and it checks
+the challenge rules, stars and star unlocks. It also runs a full AI race on each track at
+100cc and 200cc.
 
 Known issue: with the .NET build of Godot 4.7.2, the headless test runner sometimes crashes
 while shutting down, after it has printed its `Results` line. The game itself exits cleanly.

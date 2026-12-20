@@ -118,8 +118,8 @@ func surface_at(o: float, lat: float) -> String:
 
 
 ## Track data "shortcut": [from, to, style, name, surface]. The lane cuts across the
-## inside of the bend between the two fractions; its surface drag is set from how much
-## shorter it is, so it only really pays off with a boost.
+## inside of the bend between the two fractions. Lanes are narrow and full of hazards,
+## so they are only a little quicker unless you carry a boost through them.
 func _plan_shortcuts() -> void:
 	var sc: Array = data.get("shortcut", [])
 	if sc.is_empty():
@@ -130,7 +130,7 @@ func _plan_shortcuts() -> void:
 	var plen := c.get_baked_length()
 	shortcuts.append({"curve": c, "o0": o0, "o1": o1, "side": float(c.get_meta("side")), "style": String(sc[2]),
 		"name": String(sc[3]), "kind": String(sc[4]), "length": plen,
-		"drag": clampf(plen / (o1 - o0) / 0.9, 0.62, 1.0)})
+		"drag": 1.0})
 
 
 ## The shortcut lane under a position, or an empty dictionary.
@@ -250,7 +250,7 @@ func shortcut_curve(o0: float, o1: float) -> Curve3D:
 	var lat := side * (ROAD_HALF - 2.5)
 	var a := point_at(o0) + right_at(o0) * lat
 	var b := point_at(o1) + right_at(o1) * lat
-	var h := a.distance_to(b) * 0.36
+	var h := a.distance_to(b) * 0.26
 	var c := Curve3D.new()
 	c.bake_interval = 1.0
 	c.add_point(a, Vector3.ZERO, tangent_at(o0) * h)
