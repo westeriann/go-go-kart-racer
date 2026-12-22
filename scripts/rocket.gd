@@ -58,22 +58,18 @@ func launch_comet(r: Race, k: Kart) -> void:
 	look_at_from_position(p, p + race.track.tangent_at(offset), Vector3.UP)
 
 
+## A tongue of flame with smoke behind it, in the projectile's colour.
 func _add_trail(c: Color, amount: int) -> void:
-	var trail := CPUParticles3D.new()
-	trail.amount = amount
-	trail.lifetime = 0.35
-	trail.local_coords = false
-	trail.direction = Vector3(0, 0, 1)
-	trail.spread = 15
-	trail.initial_velocity_min = 2.0
-	trail.initial_velocity_max = 4.0
-	trail.gravity = Vector3.ZERO
-	var q := QuadMesh.new()
-	q.size = Vector2(0.35, 0.35)
-	q.material = Retro.particle(c, 3.0)
-	trail.mesh = q
-	trail.position = Vector3(0, 0, 0.7)
-	add_child(trail)
+	for layer: Array in [["puff", false, Color(0.85, 0.85, 0.9, 0.5), amount / 2, 0.6, 0.5], ["fire", true, c, amount, 0.3, 0.6]]:
+		var trail := Fx.emitter(self, Vector3(0, 0, 0.8), layer[0], layer[1], layer[3], layer[4], layer[5])
+		trail.direction = Vector3(0, 0, 1)
+		trail.spread = 12
+		trail.initial_velocity_min = 2.0
+		trail.initial_velocity_max = 4.0
+		trail.gravity = Vector3.ZERO
+		trail.angle_max = 360.0
+		trail.color = layer[2]
+		trail.emitting = true
 
 
 func launch(r: Race, k: Kart, t: Kart) -> void:
@@ -105,21 +101,7 @@ func launch(r: Race, k: Kart, t: Kart) -> void:
 	nose.rotation = Vector3(-PI / 2, 0, 0)
 	nose.position = Vector3(0, 0, -0.8)
 	add_child(nose)
-	var trail := CPUParticles3D.new()
-	trail.amount = 24
-	trail.lifetime = 0.35
-	trail.local_coords = false
-	trail.direction = Vector3(0, 0, 1)
-	trail.spread = 15
-	trail.initial_velocity_min = 2.0
-	trail.initial_velocity_max = 4.0
-	trail.gravity = Vector3.ZERO
-	var q := QuadMesh.new()
-	q.size = Vector2(0.35, 0.35)
-	q.material = Retro.particle(Color(1, 0.7, 0.2), 3.0)
-	trail.mesh = q
-	trail.position = Vector3(0, 0, 0.7)
-	add_child(trail)
+	_add_trail(Color(1, 0.7, 0.2), 24)
 	var p := _track_pos()
 	position = p
 	look_at_from_position(p, p + race.track.tangent_at(offset), Vector3.UP)

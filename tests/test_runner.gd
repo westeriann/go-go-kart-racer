@@ -5,33 +5,252 @@ var passed := 0
 var failed := 0
 
 
+const TESTS := ["test_track_geometry", "test_mirror_and_hazards", "test_track_features", "test_announcer", "test_item_weights", "test_characters",
+	"test_drift_boost", "test_drift_steering", "test_speed_classes", "test_pixelation_and_units", "test_lap_logic", "test_settings_file", "test_save_and_unlocks", "test_tagline", "test_menu_screens",
+	"test_custom_kart", "test_intro", "test_new_items", "test_split_screen", "test_demo_and_attract",
+	"test_time_trial", "test_battle", "test_grand_prix", "test_shortcut_lanes", "test_challenges",
+	"test_terrain", "test_sound_bank", "test_hit_grace", "test_button_prompts", "test_projectile_trails", "test_screens_fit",
+	"test_drift_corners", "test_kart_tangles", "test_wall_squeeze"]
+
+
+## With no arguments this runs everything. tools/run_tests.sh runs the parts below side
+## by side: "-- unit 0 3" is every third test, "-- ai 1" the 100cc races, "-- ai 3" 200cc.
 func _initialize() -> void:
 	GameInput.setup()
-	# Never read or write the player's real settings file.
-	Settings.path = "user://test_settings.cfg"
+	var args := OS.get_cmdline_user_args()
+	var tag := "_".join(args)
+	# Never read or write the player's real settings file or memory card, and give every
+	# part its own copy so they can run at the same time.
+	Settings.path = "user://test_settings%s.cfg" % tag
 	Settings._loaded = true
-	# Nor the player's memory card.
-	SaveData.path = "user://test_memcard.cfg"
+	SaveData.path = "user://test_memcard%s.cfg" % tag
 	SaveData.reset()
 	await process_frame
-	for t: String in ["test_track_geometry", "test_mirror_and_hazards", "test_track_features", "test_announcer", "test_item_weights", "test_characters",
-			"test_drift_boost", "test_drift_steering", "test_speed_classes", "test_pixelation_and_units", "test_lap_logic", "test_settings_file", "test_save_and_unlocks", "test_tagline", "test_menu_screens",
-			"test_custom_kart", "test_intro", "test_new_items", "test_split_screen", "test_demo_and_attract",
-			"test_time_trial", "test_battle", "test_grand_prix", "test_shortcut_lanes", "test_challenges"]:
-		if await call(t) != true:
-			failed += 1
-			push_error("FAIL %s: did not finish" % t)
-	for ti in GameData.TRACKS.size():
-		if await test_ai_race(ti) != true:
-			failed += 1
-			push_error("FAIL ai race %d did not finish" % ti)
+	var part := args[0] if args.size() > 0 else "all"
+	if part in ["all", "unit"]:
+		for i in TESTS.size():
+			if part == "unit" and i % int(args[2]) != int(args[1]):
+				continue
+			if await call(TESTS[i]) != true:
+				failed += 1
+				push_error("FAIL %s: did not finish" % TESTS[i])
 	# The fastest class has to stay drivable for the AI too.
-	for ti in GameData.TRACKS.size():
-		if await test_ai_race(ti, 3) != true:
-			failed += 1
-			push_error("FAIL 200cc ai race %d did not finish" % ti)
+	for cc in ([1, 3] if part == "all" else ([int(args[1])] if part == "ai" else [])):
+		for ti in GameData.TRACKS.size():
+			if await test_ai_race(ti, cc) != true:
+				failed += 1
+				push_error("FAIL ai race %d (class %d) did not finish" % [ti, cc])
 	print("Results: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
+
+
+func test_terrain() -> bool:
+	for ti in GameData.TRACKS.size():
+		var tr := Track.new()
+		root.add_child(tr)
+		tr.build(GameData.TRACKS[ti], ti % 2 == 1)
+		var over := 0
+		var worst := 0.0
+		for i in 160:
+			var o := tr.length * i / 160.0
+			for lat: float in [-Track.EDGE, 0.0, Track.EDGE]:
+				var p := tr.point_at(o) + tr.right_at(o) * lat
+				if tr.ground_y(p) > p.y - 0.15:
+					over += 1
+					worst = maxf(worst, tr.ground_y(p) - p.y)
+		check(over == 0, "%s: the land never pokes through the road (%d spots, %.2f m)" % [tr.data["name"], over, worst])
+		tr.free()
+	return true
+
+
+func test_sound_bank() -> bool:
+	var names: Array = []
+	for f in ResourceLoader.list_directory("res://audio/sfx"):
+		names.append(f.get_basename())
+	for want: String in ["land", "nitro", "pass", "boost", "bump", "select", "confirm", "firework"]:
+		check(names.any(func(n: String) -> bool: return n.begins_with(want)), "sound exists: %s" % want)
+	check(ResourceLoader.list_directory("res://audio/music").size() == 9, "nine tunes are packed")
+	return true
+
+
+func test_hit_grace() -> bool:
+	var k := Kart.new()
+	k.setup(GameData.RACERS[0], false)
+	root.add_child(k)
+	check(k.spin_out(), "a hit spins a kart out")
+	check(not k.spin_out(), "a spinning kart cannot be hit again")
+	k.spin_time = 0.0
+	check(not k.spin_out(), "nor can one that has only just recovered")
+	k.grace_time = 0.0
+	check(k.spin_out(), "after that it can")
+	k.free()
+	return true
+
+
+## Every sprite an effect asks for has to be a real one: an unknown name draws nothing.
+func test_projectile_trails() -> bool:
+	for path in ["rocket", "kart", "race", "trap", "podium", "track_features", "track_hazard"]:
+		var src := FileAccess.get_file_as_string("res://scripts/%s.gd" % path)
+		var bad := src.contains("\"flame\"") or src.contains("\"smoke\"")
+		check(not bad, "%s only uses sprites that exist" % path)
+	for kind in ["puff", "fire", "spark"]:
+		check(Fx.texture(kind).get_image().get_used_rect().size.x > 4, "the %s sprite is not blank" % kind)
+	return true
+
+
+## No menu card may run off the 854x480 screen, and the nameplate hides behind wide ones.
+func test_screens_fit() -> bool:
+	var menu := Menu.new()
+	root.add_child(menu)
+	await process_frame
+	for mode: String in ["race", "gp", "tt", "battle", "2p"]:
+		menu._push(menu._setup_screen(mode))
+		await process_frame
+		await process_frame
+		var card := (menu._stack.back() as Control).get_child(0) as Control
+		var r := card.get_global_rect()
+		check(r.position.y >= 0.0 and r.end.y <= 480.0 and r.end.x <= 854.0, "%s setup card fits the screen (bottom at %d)" % [mode, r.end.y])
+		check(menu._plate.visible, "%s setup keeps the nameplate" % mode)
+		menu._pop()
+		await process_frame
+	menu.queue_free()
+	await process_frame
+	return true
+
+
+class Parked extends RefCounted:
+	var skill := 1.0
+
+	func update(_delta: float, _race: Race) -> void:
+		pass
+
+
+func _lone_race(ti: int, cc: int, keep: int) -> Race:
+	var race := Race.new()
+	root.add_child(race)
+	race.setup(ti, 0, {"laps": 9, "seed": 5, "skip_countdown": true, "skip_intro": true, "no_hud": true, "cc": cc})
+	# Everyone past the first few sits out, far away.
+	var idle := Parked.new()
+	var n := 1
+	for i in race.karts.size():
+		var k := race.karts[i]
+		if k == race.player:
+			continue
+		if n < keep:
+			n += 1
+			continue
+		race.drivers[k] = idle
+		k.set_physics_process(false)
+		k.position = Vector3(5000 + i * 50, 300, 5000)
+	return race
+
+
+func _place(race: Race, k: Kart, o: float, lat: float, turn: float, speed: float) -> void:
+	var t := race.track.tangent_at(o)
+	k.teleport(race.track.point_at(o) + race.track.right_at(o) * lat + Vector3.UP * 0.3, atan2(-t.x, -t.z) + turn)
+	k.frozen = false
+	k.track_offset = race.track.wrap_off(o)
+	k.lateral = lat
+	k.speed = speed
+	k.spin_time = 0.0
+	k.stall_time = 0.0
+
+
+## Someone on a keyboard can drift round the corners without ending up in the wall.
+func test_drift_corners() -> bool:
+	for run: Array in [[1, false, 0.1], [1, true, 0.2], [3, false, 0.15]]:
+		var drifts := 0
+		var crashes := 0
+		for ti: int in [0, 1, 3, 5]:
+			var race := _lone_race(ti, run[0], 1)
+			_place(race, race.player, 8.0, 0.0, 0.0, 0.0)
+			var d := KeyDriver.new(race.player, race.track, run[1])
+			race.drivers[race.player] = d
+			await _frames(60 * 18)
+			drifts += d.drifts
+			crashes += d.crashes
+			race.free()
+		check(drifts >= 12 and crashes <= drifts * float(run[2]), "%s keyboard drifts at %s stay out of the wall (%d of %d hit one)" % ["clumsy" if run[1] else "normal", Settings.CLASSES[run[0]], crashes, drifts])
+	return true
+
+
+## Karts thrown together at odd angles, often by a wall, always get going again and never
+## end up inside one another.
+func test_kart_tangles() -> bool:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4
+	var worst := 0.0
+	var merged := 0
+	var outside := 0
+	for ti: int in [0, 3]:
+		var race := _lone_race(ti, 1, 4)
+		var p := race.player
+		race.drivers[p] = KeyDriver.new(p, race.track)
+		var ks: Array[Kart] = [p]
+		for k in race.karts:
+			if k != p and k.is_physics_processing():
+				ks.append(k)
+		for trial in 10:
+			var o := rng.randf() * race.track.length
+			var side := signf(rng.randf() - 0.5)
+			for i in ks.size():
+				var lat := side * rng.randf_range(8.0, 13.2) if trial % 2 == 0 else rng.randf_range(-6.0, 6.0)
+				_place(race, ks[i], o + rng.randf_range(-3.0, 3.0) - i * 2.5, lat, rng.randf_range(-1.3, 1.3), rng.randf_range(10.0, 30.0))
+			var stuck := 0.0
+			var prev := p.global_position
+			for f in 200:
+				await physics_frame
+				var moved := Vector2(p.global_position.x - prev.x, p.global_position.z - prev.z).length() * 60.0
+				prev = p.global_position
+				if f < 45:
+					continue
+				if moved < 4.0 and p.spin_time <= 0.0:
+					stuck += 1.0 / 60.0
+				for k in ks:
+					var rel := k.global_position - p.global_position
+					if k != p and absf(rel.y) < 1.0 and Vector2(rel.x, rel.z).length() < 1.4:
+						merged += 1
+				if absf(p.lateral) > Track.EDGE + 0.1 and not p.on_shortcut:
+					outside += 1
+			worst = maxf(worst, stuck)
+		race.free()
+	check(worst < 1.0, "nobody stays stuck after a tangle (worst %.2f s)" % worst)
+	check(merged <= 6, "karts never sit inside each other (%d frames)" % merged)
+	check(outside == 0, "nobody is pushed through a wall (%d frames)" % outside)
+	return true
+
+
+## A rival leaning on you against the wall cannot push you into it or stop you.
+func test_wall_squeeze() -> bool:
+	var race := _lone_race(0, 1, 2)
+	var a := race.player
+	var b: Kart = null
+	for k in race.karts:
+		if k != a and k.is_physics_processing():
+			b = k
+	race.drivers[a] = KeyDriver.new(a, race.track)
+	race.drivers[b] = KeyDriver.new(b, race.track)
+	_place(race, a, 40.0, 13.2, 0.0, 26.0)
+	_place(race, b, 40.0, 10.5, -0.5, 28.0)
+	var out := 0.0
+	var slowest := 99.0
+	for f in 90:
+		await physics_frame
+		out = maxf(out, absf(a.lateral) - Track.EDGE)
+		slowest = minf(slowest, a.speed)
+	check(out <= 0.05, "squeezed against the wall you stay on your side of it (%.2f m)" % out)
+	check(slowest > 10.0, "and keep moving (slowest %.0f m/s)" % slowest)
+	race.free()
+	return true
+
+
+func test_button_prompts() -> bool:
+	var pad := InputEventJoypadButton.new()
+	GameInput.note_device(pad)
+	check(GameInput.prompt("item") == "B" and GameInput.prompt("Esc") == "B", "prompts show gamepad buttons after a gamepad press")
+	GameInput.note_device(InputEventKey.new())
+	check(GameInput.prompt("item") == "E" and GameInput.prompt("Esc") == "Esc", "and keys after a key press")
+	return true
 
 
 func check(cond: bool, label: String) -> void:
@@ -524,6 +743,20 @@ func test_shortcut_lanes() -> bool:
 		check(resp <= 1, "%s: nobody gets stuck in the lane" % name)
 		race.free()
 		await process_frame
+	# Flat out with nitro into the Funhouse lane: nobody is thrown over its low rails.
+	var fast := Race.new()
+	root.add_child(fast)
+	fast.setup(5, 0, {"laps": 9, "autopilot": true, "no_hud": true, "seed": 7, "cc": 3, "skip_countdown": true, "skip_intro": true})
+	for k in fast.karts:
+		(fast.drivers[k] as AIDriver).force_shortcut = 1
+	await _frames(60 * 40)
+	var thrown := 0
+	var cuts := 0
+	for k in fast.karts:
+		thrown += k.respawns
+		cuts += k.shortcut_laps
+	check(cuts >= 10 and thrown <= 2, "200cc nitro into a shortcut keeps you in it (%d cuts, %d resets)" % [cuts, thrown])
+	fast.free()
 	return true
 
 

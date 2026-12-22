@@ -60,11 +60,14 @@ func setup(r: Race, ordered: Array) -> void:
 	_place_camera(0.0)
 	Sfx.set_value("engine_on", false)
 	Sfx.set_value("music_style", 3)
+	Sfx.set_value("music_rate", 1.0)
+	Sfx.set_value("boost_level", 0.0)
+	Sfx.set_value("skid_level", 0.0)
 	Sfx.play("drumroll", 22)
 	Sfx.play("cheer")
 	if hud:
 		hud.enter_podium()
-		hud.wacky("AND THE WINNERS ARE...", Color(1, 0.9, 0.3), 34, Vector2(427, 70), 2.0, WackyText.Style.WAVE, true)
+		hud.wacky("AND THE WINNERS ARE...", Color(1, 0.9, 0.3), 34, Vector2(427, 400), 2.0, WackyText.Style.WAVE, true)
 
 
 func _stage_kart(src: Kart) -> Kart:
@@ -141,8 +144,8 @@ func _reveal(i: int) -> void:
 		var name: String = k.racer["name"]
 		var who := " YOU!" if order[i] == race.player else ""
 		hud.wacky(PLACE_TEXT[i], STEP_COLORS[i], 96 if winner else 72,
-			Vector2(280, 150 if winner else 180), 1.5, WackyText.Style.SLAM, winner)
-		hud.wacky(name.to_upper() + who, Color.WHITE, 30, Vector2(280, 236 if winner else 250), 1.6,
+			Vector2(280, 372), 1.5, WackyText.Style.SLAM, winner)
+		hud.wacky(name.to_upper() + who, Color.WHITE, 30, Vector2(280, 446), 1.6,
 			WackyText.Style.SCATTER if winner else WackyText.Style.DROP, false)
 
 
@@ -324,7 +327,7 @@ func _build_stage(td: Dictionary) -> void:
 	banner.modulate = Color(1, 0.88, 0.25)
 	banner.outline_modulate = Color(0.1, 0.05, 0.3)
 	banner.pixel_size = 0.0085
-	banner.position = Vector3(-1.0, 9.6, 12.0)
+	banner.position = Vector3(-1.0, 9.8, 12.0)
 	banner.rotation.y = PI
 	banner.shaded = false
 	add_child(banner)

@@ -131,9 +131,9 @@ beating a lap time in Time Trial.
 
 ## How to drive fast
 
-- **Drift:** hold drift and steer (at the hop or any time after it) to start sliding. While
-  drifting, steer into the corner to tighten the arc or out of it to widen it into a gentle
-  curve, so you can hold one drift through a whole bend. You keep your speed. Sparks go blue,
+- **Drift:** hold drift and steer into a corner to start sliding. The slide follows the bend
+  by itself; steer into the corner to hug the inside or out of it to run wide, and it eases
+  you back if you are about to slide into a wall. You keep your speed. Sparks go blue,
   then orange, then pink, faster the more you work the stick. Release for a boost that gets
   longer with each colour.
 - **Turbo start:** start holding accelerate during the "2". If you hold too early,
@@ -168,7 +168,7 @@ Drivers blink, lean into turns, look into corners and glance at rivals beside th
 pump a fist after hitting someone, shake a fist when overtaken, see stars when spun out,
 open their mouths on big air, and cheer or slump at the finish. Each one has their own
 gibberish voice pitch and one-liners shown in speech bubbles. Your racer's face appears
-live in the bottom-left of the HUD.
+live above the speedometer.
 
 ## Callouts and the victory podium
 
@@ -198,13 +198,15 @@ Enter confirms and Esc goes back.
 - **Settings:** master, music and effects volume, announcer voice (Male, Female or Off), fullscreen, a **Pixelation** slider
   (0% is no filter, 50% the standard look of 288p pixels, fewer colours and dithering, 100% the
   chunkiest), **Units** (Metric km/h or Imperial mph for the speedometer), laps,
-  rival difficulty (Easy, Normal, Hard), driver chatter and camera shake. Changes save as you
+  rival difficulty (Easy, Normal, Hard), driver chatter, camera shake and gamepad vibration. Changes save as you
   make them, to `user://settings.cfg`.
 - **Pause** (Esc) has Resume, Restart race, Settings and Quit to menu.
 
-The menus and HUD copy early-2000s console racers: slanted outlined plates, chunky italic
-numbers, a bouncing arrow on whatever is selected, segmented volume bars, and panels that
-swoosh in from the side.
+The menus copy the front ends of early-2000s console racers: bolted blue enamel panels with
+chrome rims, glossy buttons, a racing tyre that rolls beside whatever is selected, and your
+kart on a turntable in a garage. In a race, a speedometer shows your speed with the nitro tank
+round its edge and your drift charge inside it, and your item sits inside a tyre at the top.
+Button prompts switch between keyboard and gamepad depending on which you used last.
 
 ## Pre-race intro
 
@@ -226,11 +228,13 @@ The lines are Kenney's [Voiceover Pack](https://kenney.nl/assets/voiceover-pack)
 `audio/announcer/`). They run through an effects chain on their own audio bus: pitched down,
 lows boosted, compressed with a little grit, a two-tap slapback echo and a big hall reverb.
 Pick **Male** (default), **Female** or **Off** under Settings > Announcer.
+
 ## Tests
 
 ```
 godot --headless --path . --import
 godot --headless --path . --fixed-fps 60 --script res://tests/test_runner.gd
+bash tools/run_tests.sh <godot>      # the same tests in five parallel parts, under a minute
 godot --path . --rendering-driver opengl3 --fixed-fps 60 --script res://tests/capture.gd
 ```
 
@@ -240,7 +244,9 @@ selected, fits the 480p screen and returns the cursor when you go back. It cover
 track's set pieces and surfaces, the save file and unlocks, the new items, split screen, the
 demo, time trial ghosts, battle scoring and a whole Grand Prix. It checks that every shortcut
 leaves the road through a wall gap and that AI karts can drive it lap after lap, and it checks
-the challenge rules, stars and star unlocks. It also runs a full AI race on each track at
+the challenge rules, stars and star unlocks. A simulated keyboard player drifts round the
+corners and gets thrown into pile-ups, to check that drifts stay off the walls and that
+crashes never leave a kart stuck, overlapping another or behind a wall. It also runs a full AI race on each track at
 100cc and 200cc.
 
 Known issue: with the .NET build of Godot 4.7.2, the headless test runner sometimes crashes

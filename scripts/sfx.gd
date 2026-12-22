@@ -1,6 +1,6 @@
 class_name Sfx
 extends RefCounted
-## Safe access to the Synth autoload: a no-op when it is absent (headless tests).
+## Safe access to the sound player (autoload "Synth"): a no-op when it is absent (headless tests).
 
 
 static func _synth() -> Node:
@@ -10,7 +10,7 @@ static func _synth() -> Node:
 	return tree.root.get_node_or_null("Synth")
 
 
-static func play(sfx: String, arg := 0) -> void:
+static func play(sfx: String, arg := -1) -> void:
 	var s := _synth()
 	if s:
 		s.play(sfx, arg)

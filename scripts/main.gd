@@ -18,6 +18,10 @@ func _ready() -> void:
 	_show_menu()
 
 
+func _input(event: InputEvent) -> void:
+	GameInput.note_device(event)
+
+
 func _clear() -> void:
 	get_tree().paused = false
 	if current:

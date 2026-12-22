@@ -24,6 +24,7 @@ var _head_yaw := 0.0
 var _steer_s := 0.0
 var _r := 0.42
 var head: Node3D
+var wheel: Node3D
 var torso: Node3D
 var arm_l: Node3D
 var arm_r: Node3D
@@ -132,8 +133,22 @@ func _build() -> void:
 	torso = Node3D.new()
 	add_child(torso)
 	_box(torso, Vector3(0.62, 0.58, 0.42), Vector3(0, 0.3, 0), outfit)
-	var wheel := _cone(self, 0.15, 0.15, 0.05, Vector3(0, 0.36, -0.62), _m(Color(0.3, 0.3, 0.33)), 8)
-	wheel.rotation = Vector3(deg_to_rad(70), 0, 0)
+	# A steering wheel with a rim, a spoke and a column down into the dash.
+	wheel = Node3D.new()
+	wheel.position = Vector3(0, 0.36, -0.62)
+	wheel.rotation = Vector3(deg_to_rad(62), 0, 0)
+	add_child(wheel)
+	var rim := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.15
+	tm.outer_radius = 0.22
+	tm.rings = 10
+	tm.ring_segments = 5
+	rim.mesh = tm
+	rim.material_override = dark
+	wheel.add_child(rim)
+	_box(wheel, Vector3(0.34, 0.03, 0.06), Vector3.ZERO, _m(Color(0.75, 0.76, 0.8)))
+	_cone(self, 0.04, 0.04, 0.4, Vector3(0, 0.27, -0.79), dark, 5).rotation = Vector3(deg_to_rad(62), 0, 0)
 	for sx: float in [-1.0, 1.0]:
 		var arm := Node3D.new()
 		arm.position = Vector3(sx * 0.38, 0.5, 0)
@@ -314,6 +329,7 @@ func animate(delta: float) -> void:
 	var lean := -_steer_s * (0.18 + (0.16 if drifting else 0.0))
 	if e == "dizzy":
 		lean = sin(_t * 9.0) * 0.25
+	wheel.rotation.z = -_steer_s * 0.9 if e != "dizzy" else sin(_t * 9.0)
 	torso.rotation = Vector3(-0.08 * speed_frac, 0, lean)
 	torso.position = Vector3(0, bob + bounce, 0)
 	# Head: looks into the turn, glances at rivals, tips back when boosting.

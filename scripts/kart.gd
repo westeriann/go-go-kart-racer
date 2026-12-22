@@ -10,12 +10,26 @@ signal spoke(kart: Kart, text: String, kind: String)
 const GRAVITY := 24.0
 const DRIFT_TIERS := [0.6, 1.25, 2.0]
 const DRIFT_BOOST := [0.6, 1.0, 1.55]
-## Drift turn rate (share of the normal turn rate) when steering out of, neutral to and
-## into the drift. Out gives a wide, almost straight arc; in tightens it.
-const DRIFT_TURN := [0.22, 0.78, 1.45]
+## Drift arcs, as turning radii in metres, so a drift takes the same line in every class.
+## Hands off, a drift follows the road's own bend (DRIFT_ARC on open ground), between
+## DRIFT_TIGHT and DRIFT_WIDE. The stick then tightens or widens it by DRIFT_IN / DRIFT_OUT.
+const DRIFT_ARC := 48.0
+const DRIFT_TIGHT := 15.0
+const DRIFT_WIDE := 110.0
+const DRIFT_IN := 34.0
+const DRIFT_OUT := 30.0
+## How far from the middle of the road a drift may be heading, on the inside and outside
+## of the bend, before it is eased back. Steering in all the way hugs the inside kerb.
+const GUARD_IN := 5.5
+const GUARD_OUT := 8.5
+## A kart's footprint: a capsule this long (half) and this wide (radius).
+const HALF_LEN := 0.75
+const RADIUS := 0.85
 const DRIFT_NAMES := ["DRIFT BOOST!", "SUPER DRIFT!", "ULTRA DRIFT!"]
 const TIER_COLORS := [Color(0.35, 0.7, 1.0), Color(1.0, 0.55, 0.1), Color(1.0, 0.3, 1.0)]
 const BASE_SPEED := 27.0
+const SPIN_TIME := 1.1
+const GRACE := 1.5
 const BASE_ACCEL := 15.0
 const BASE_TURN := 2.0
 
@@ -24,6 +38,8 @@ var racer: Dictionary
 var racer_name := ""
 var color := Color.WHITE
 var is_player := false
+## Which gamepad rumbles for this kart.
+var pad_slot := 0
 var max_speed := BASE_SPEED
 var accel := BASE_ACCEL
 var turn_rate := BASE_TURN
@@ -38,7 +54,21 @@ var in_steer := 0.0
 var in_drift := false
 var in_nitro := false
 
+# The road here, written by Race each frame: its direction, how it bends (radians per
+# metre, right is positive) and whether that is worth following.
+var road_known := false
+var road_yaw := 0.0
+var road_curv := 0.0
+## Steering towards the mouth of a shortcut: nothing should hold the kart on the road.
+var turning_off := false
+
 # Motion state
+## Knocked sideways or backwards by another kart; fades in a fraction of a second.
+var knock := Vector3.ZERO
+var _drift_rate := 0.0
+## Seconds left of the easing that carries on after a drift is let go.
+var _ease_out := 0.0
+var _stuck_t := 0.0
 var speed := 0.0
 var yaw := 0.0
 var frozen := true
@@ -54,6 +84,8 @@ var nitro := 0.0
 var nitro_active := false
 var spin_time := 0.0
 var stall_time := 0.0
+## Untouchable for a moment after a spin-out, so one hit can never chain into the next.
+var grace_time := 0.0
 var shield_time := 0.0
 var rush_time := 0.0
 ## Shrink Zap: tiny and slow while > 0. Ink Splat: blots for players, wobbly steering for AI.
@@ -88,6 +120,12 @@ var _drift_hold := 0.0
 var _was_grounded := true
 var _hop := 0.0
 var _hop_v := 0.0
+## Squash and stretch: below 1 is squashed. A damped spring pulls it back to 1.
+var _squash := 1.0
+var _squash_v := 0.0
+var _size := 1.0
+## Set by Race when this rival is so close to the camera that it would fill the view.
+var hidden_from_camera := false
 var _vis_yaw := 0.0
 var _vis_spin := 0.0
 var _wheel_rot := 0.0
@@ -120,6 +158,10 @@ var wheels: Array[Node3D] = []
 var front_wheels: Array[Node3D] = []
 var sparks: Array[CPUParticles3D] = []
 var flames: Array[CPUParticles3D] = []
+var smoke: Array[CPUParticles3D] = []
+var body: KartBody
+## Colour of what the wheels kick up off the road; alpha 0 on clean tarmac (set by Race).
+var dust := Color(0, 0, 0, 0)
 var shield_mesh: MeshInstance3D
 var blob: MeshInstance3D
 var _ray_params: PhysicsRayQueryParameters3D
@@ -170,10 +212,16 @@ func teleport(pos: Vector3, new_yaw: float) -> void:
 	rotation = Vector3(0, yaw, 0)
 	speed = 0.0
 	velocity = Vector3.ZERO
+	knock = Vector3.ZERO
+	_stuck_t = 0.0
 	drifting = false
 	drift_charge = 0.0
 	trick_time = -1.0
 	reset_physics_interpolation()
+
+
+func airborne() -> bool:
+	return not is_on_floor() and airtime > 0.12
 
 
 func add_nitro(v: float) -> void:
@@ -190,19 +238,22 @@ func apply_boost(duration: float, mult: float) -> void:
 	boost_time = maxf(boost_time, duration)
 	boost_mult = maxf(boost_mult, mult)
 	speed = maxf(speed, max_speed * minf(mult, 1.18))
+	if mult > 1.33 and duration >= 0.5:
+		_squash_v = minf(_squash_v, -2.4)
 	boosted.emit()
 
 
 ## Returns true when the hit landed.
 func spin_out() -> bool:
-	if rush_time > 0.0:
+	if rush_time > 0.0 or grace_time > 0.0 or spin_time > 0.0:
 		return false
 	if shield_time > 0.0:
 		shield_time = 0.0
 		say("BLOCKED!", Color(0.4, 0.9, 1.0))
 		react("happy", 0.6)
 		return false
-	spin_time = 1.1
+	spin_time = SPIN_TIME
+	grace_time = SPIN_TIME + GRACE
 	times_hit += 1
 	react("hurt")
 	drifting = false
@@ -235,6 +286,7 @@ func _physics_process(delta: float) -> void:
 	if grounded:
 		if drift_pressed and spin_time <= 0.0:
 			_hop_v = 3.4
+			_squash_v = 2.6
 		# Hold drift and steer to start sliding, any time after the hop.
 		if in_drift and not drifting and absf(in_steer) > 0.35 and speed > 10.0 and spin_time <= 0.0 and _hop <= 0.05:
 			drifting = true
@@ -242,10 +294,14 @@ func _physics_process(delta: float) -> void:
 			drift_charge = 0.0
 			drift_tier = -1
 			drift_time = 0.0
+			# Carry on from the turn already being made, so the slide eases in.
+			_drift_rate = turn_rate * 0.5
 	elif drift_pressed and airtime > 0.05 and trick_time < 0.0 and not trick_done and spin_time <= 0.0:
 		trick_time = 0.0
 		if is_player:
 			Sfx.play("trick")
+	if turning_off:
+		_ease_out = 0.0
 	if drifting:
 		if not in_drift:
 			_release_drift()
@@ -271,7 +327,10 @@ func _physics_process(delta: float) -> void:
 			trick_done = true
 
 	# --- Nitro (Burnout-style: you earn it by driving dangerously) ---
+	var was_nitro := nitro_active
 	nitro_active = in_nitro and nitro > 0.0 and spin_time <= 0.0 and stall_time <= 0.0
+	if nitro_active and not was_nitro and is_player:
+		Sfx.play("nitro")
 	if nitro_active:
 		nitro = maxf(0.0, nitro - 32.0 * delta)
 		apply_boost(0.12, 1.32)
@@ -280,19 +339,28 @@ func _physics_process(delta: float) -> void:
 	var rate := 0.0
 	if spin_time <= 0.0 and stall_time <= 0.0:
 		if drifting:
-			# Steer within the drift: out of it for a wide arc, into it for a tight one.
-			var into_amt := clampf(in_steer * drift_dir, -1.0, 1.0)
-			var share: float = lerpf(DRIFT_TURN[1], DRIFT_TURN[2], into_amt) if into_amt >= 0.0 else lerpf(DRIFT_TURN[1], DRIFT_TURN[0], -into_amt)
-			rate = drift_dir * turn_rate * share
+			_drift_rate = lerpf(_drift_rate, _drift_turn(), 1.0 - exp(-9.0 * delta))
+			rate = drift_dir * _drift_rate
 		else:
 			var steer_scale := clampf(absf(speed) / 6.0, 0.0, 1.0)
 			var high := clampf(absf(speed) / (max_speed * 1.4), 0.0, 1.0)
 			rate = in_steer * turn_rate * steer_scale * (1.0 - 0.3 * high)
 			if speed < -0.5:
 				rate = -rate
+			elif _ease_out > 0.0 and road_known:
+				# Straightening up: no diving off the inside with the wheel still turned.
+				var ease := maxf(0.0, _edge_ease(-angle_difference(road_yaw, yaw) * drift_dir, speed))
+				rate -= drift_dir * ease * minf(1.0, _ease_out * 4.0)
 	if not grounded:
 		rate *= 0.4
 	yaw -= rate * delta
+	# Wedged against something with the throttle down: swing the nose back to the road.
+	if in_throttle > 0.5 and spin_time <= 0.0 and stall_time <= 0.0 and grounded and Vector2(get_real_velocity().x, get_real_velocity().z).length() < 3.0:
+		_stuck_t += delta
+	else:
+		_stuck_t = maxf(0.0, _stuck_t - delta * 3.0)
+	if _stuck_t > 0.3 and road_known:
+		yaw = rotate_toward(yaw, road_yaw, 3.2 * delta)
 
 	# --- Speed ---
 	var top := max_speed * surface_mult * rubber * (0.72 if shrink_time > 0.0 else 1.0)
@@ -327,6 +395,8 @@ func _physics_process(delta: float) -> void:
 		h = _ice_h
 	else:
 		_ice_h = h
+	h += knock
+	knock *= exp(-5.0 * delta)
 	if grounded:
 		var n := get_floor_normal()
 		var hv := h - n * h.dot(n)
@@ -337,12 +407,20 @@ func _physics_process(delta: float) -> void:
 		velocity = Vector3(h.x, velocity.y - GRAVITY * delta, h.z)
 	rotation = Vector3(0.0, yaw, 0.0)
 	move_and_slide()
+	# Shortcut lanes have low rails: do not let the lip at the entrance throw a
+	# boosting kart over them. (The usual floor snap is skipped going uphill.)
+	if on_shortcut and grounded and not is_on_floor():
+		floor_snap_length = 1.5
+		apply_floor_snap()
+		floor_snap_length = 0.6
 
 	# Walls: lose speed by how square the hit was, then glance off.
 	for i in get_slide_collision_count():
 		var c := get_slide_collision(i)
 		var n := c.get_normal()
 		if absf(n.y) < 0.55:
+			# A wall soaks up the knock instead of holding the kart against it.
+			knock -= n * minf(0.0, knock.dot(n))
 			var impact := -fwd.dot(n)
 			if impact > 0.15:
 				speed *= 1.0 - 0.6 * impact
@@ -351,7 +429,7 @@ func _physics_process(delta: float) -> void:
 					rig.emote("angry", 0.7)
 				var along := (fwd - n * fwd.dot(n))
 				along.y = 0.0
-				if along.length() > 0.05:
+				if along.length() > 0.05 and _stuck_t < 0.3:
 					var target_yaw := atan2(-along.x, -along.z)
 					yaw = lerp_angle(yaw, target_yaw, 0.35 * impact)
 				if drifting and impact > 0.5:
@@ -368,12 +446,62 @@ func _physics_process(delta: float) -> void:
 	_update_visual(delta)
 
 
+## Turn rate of the current drift, positive into the drift.
+func _drift_turn() -> float:
+	var v := maxf(absf(speed), 8.0)
+	var handling := clampf(turn_rate / (BASE_TURN * sqrt(class_mult)), 0.85, 1.2)
+	var arc := v / DRIFT_ARC
+	# How far the nose points into the bend compared with the road.
+	var lean := 0.0
+	if road_known:
+		arc = clampf(road_curv * drift_dir * v, v / DRIFT_WIDE, v / DRIFT_TIGHT)
+		lean = -angle_difference(road_yaw, yaw) * drift_dir
+	var into_amt := clampf(in_steer * drift_dir, -1.0, 1.0)
+	var want := arc
+	if into_amt >= 0.0:
+		# Less and less extra bite as the nose swings across the road.
+		want += into_amt * v / DRIFT_IN * handling * clampf(1.1 - lean * 2.4, 0.0, 1.0)
+	else:
+		want = maxf(arc + into_amt * v / DRIFT_OUT * handling, -v / 60.0)
+	if road_known:
+		want -= _edge_ease(lean, v)
+	return want
+
+
+## Where the kart will be across the road in half a second, seen from the bend it is
+## drifting round. Heading for a wall, this much turn brings it back.
+func _edge_ease(lean: float, v: float) -> float:
+	var there := lateral * drift_dir + sin(lean) * v * 0.5
+	var over := maxf(0.0, there - GUARD_IN) + minf(0.0, there + GUARD_OUT)
+	return clampf(over * 0.35, -1.0, 1.0) * v / 18.0
+
+
+## Shove the kart across the ground, stopping at walls. Returns how far it really went.
+func shove(by: Vector3) -> Vector3:
+	var from := global_position
+	var c := move_and_collide(by, false, 0.001, true)
+	if c:
+		# Slide what is left along the ground or the wall.
+		move_and_collide(c.get_remainder().slide(c.get_normal()), false, 0.001, true)
+	return global_position - from
+
+
+## Another kart hit this one: along its nose that changes its speed, across it slides.
+func take_knock(dv: Vector3) -> void:
+	var fwd := forward()
+	var along := dv.dot(fwd)
+	speed = clampf(speed + along, -5.0, maxf(speed, max_speed * 1.15))
+	knock = (knock + dv - fwd * along).limit_length(8.0)
+
+
 func _tick_timers(delta: float) -> void:
 	boost_time = maxf(0.0, boost_time - delta)
 	if boost_time <= 0.0:
 		boost_mult = 1.0
 	spin_time = maxf(0.0, spin_time - delta)
 	stall_time = maxf(0.0, stall_time - delta)
+	_ease_out = maxf(0.0, _ease_out - delta)
+	grace_time = maxf(0.0, grace_time - delta)
 	shield_time = maxf(0.0, shield_time - delta)
 	rush_time = maxf(0.0, rush_time - delta)
 	shrink_time = maxf(0.0, shrink_time - delta)
@@ -397,6 +525,7 @@ func _tier_for(charge: float) -> int:
 
 func _release_drift() -> void:
 	var tier := _tier_for(drift_charge)
+	_ease_out = 0.55
 	drifting = false
 	drift_charge = 0.0
 	drift_tier = -1
@@ -408,9 +537,17 @@ func _release_drift() -> void:
 			react("boost", 0.35)
 		if is_player:
 			Sfx.play("boost")
+			GameInput.rumble(self, 0.3, 0.1 + 0.15 * tier, 0.18)
 
 
 func _on_land() -> void:
+	if airtime > 0.25:
+		_squash_v = -clampf(airtime * 7.0, 2.0, 5.5)
+		if is_inside_tree() and is_visible_in_tree():
+			Fx.burst(get_parent(), global_position + Vector3.UP * 0.2, "puff", Color(0.9, 0.88, 0.84, 0.6), 10, 4.5, 0.7, 0.5)
+		if is_player:
+			Sfx.play("land")
+			GameInput.rumble(self, 0.3, 0.5, 0.16)
 	if trick_time >= 0.0:
 		trick_time = -1.0
 		trick_done = false
@@ -483,75 +620,31 @@ func look_at_kart(other: Node3D, dur := 0.8) -> void:
 func build_visual() -> void:
 	visual = Node3D.new()
 	add_child(visual)
-	# Deliberately simple: a handful of chunky blocks, octagonal wheels.
-	var paint := Retro.mat(color, null, Vector3.ONE, true)
-	var accent := Retro.mat(racer.get("trim", racer.get("accent", Color.WHITE)))
-	var dark := Retro.mat(Color(0.12, 0.12, 0.14))
-	_box(Vector3(1.5, 0.34, 2.1), Vector3(0, 0.45, 0.05), paint)
-	_box(Vector3(1.1, 0.26, 0.7), Vector3(0, 0.42, -1.3), paint)
-	_box(Vector3(1.8, 0.2, 0.26), Vector3(0, 0.3, -1.62), dark)
-	_box(Vector3(1.7, 0.1, 0.42), Vector3(0, 1.0, 1.1), accent)
-	_box(Vector3(0.2, 0.4, 0.2), Vector3(0, 0.78, 1.1), dark)
-	_box(Vector3(0.6, 0.2, 0.3), Vector3(0, 0.5, 1.2), Retro.mat(Color(0.7, 0.7, 0.75), null, Vector3.ONE, true))
-	for x: float in [-0.38, 0.38]:
-		_box(Vector3(0.22, 0.12, 0.06), Vector3(x, 0.5, -1.66), Retro.glow(Color(1, 0.95, 0.7), 1.5))
-	for x: float in [-0.15, 0.15]:
-		flames.append(_particles(Color(1.0, 0.6, 0.15), Vector3(x, 0.5, 1.4), Vector3(0, 0.2, 1), 3.0, 0.18, 14))
-	# Racing number: a plate on the nose and one on the back for the chase cam.
+	body = KartBody.create(racer, color, racer.get("trim", racer.get("accent", Color.WHITE)), visual)
+	for at in body.exhausts:
+		flames.append(Fx.flame(visual, at))
+	# Racing number: one plate on the nose, read from the front, and one for the chase cam.
 	var num := int(racer.get("number", 0))
 	if num > 0:
-		var plate := Retro.mat(Color(0.96, 0.96, 0.94))
-		_box(Vector3(0.62, 0.02, 0.44), Vector3(0, 0.56, -1.3), plate)
-		_box(Vector3(0.66, 0.4, 0.04), Vector3(0, 0.76, 1.24), plate)
-		for side in 2:
-			var l := Label3D.new()
-			l.text = str(num)
-			l.font = Retro.font()
-			l.font_size = 64
-			l.pixel_size = 0.0055
-			l.modulate = Color(0.08, 0.08, 0.12)
-			l.outline_size = 0
-			l.shaded = false
-			l.double_sided = false
-			if side == 0:
-				l.position = Vector3(0, 0.575, -1.3)
-				l.rotation = Vector3(-PI / 2, 0, 0)
-			else:
-				l.position = Vector3(0, 0.76, 1.265)
-			visual.add_child(l)
-	# Driver
+		_plate(body.front_plate, num, true)
+		_plate(body.rear_plate, num, false)
 	rig = DriverRig.new(racer)
 	rig.position = Vector3(0, 0.55, 0.3)
 	visual.add_child(rig)
-	# Wheels: [x, z, radius]
-	for w in [[-0.85, -0.85, 0.36], [0.85, -0.85, 0.36], [-0.92, 0.85, 0.44], [0.92, 0.85, 0.44]]:
+	for w: Array in body.wheels:
 		var pivot := Node3D.new()
 		pivot.position = Vector3(w[0], w[2], w[1])
 		visual.add_child(pivot)
-		var spinner := Node3D.new()
-		pivot.add_child(spinner)
 		var tire := MeshInstance3D.new()
-		var cm := CylinderMesh.new()
-		cm.top_radius = w[2]
-		cm.bottom_radius = w[2]
-		cm.height = 0.36
-		cm.radial_segments = 8
-		cm.rings = 1
-		tire.mesh = cm
-		tire.material_override = dark
-		tire.rotation = Vector3(0, 0, PI / 2)
-		spinner.add_child(tire)
-		var hub := MeshInstance3D.new()
-		var hm := BoxMesh.new()
-		hm.size = Vector3(0.38, w[2] * 0.8, 0.16)
-		hub.mesh = hm
-		hub.material_override = accent
-		spinner.add_child(hub)
-		wheels.append(spinner)
+		tire.mesh = body.wheel_mesh(w[2], w[3])
+		pivot.add_child(tire)
+		wheels.append(tire)
 		if w[1] < 0.0:
 			front_wheels.append(pivot)
 		else:
-			sparks.append(_particles(TIER_COLORS[0], Vector3(w[0], 0.1, w[1] + 0.3), Vector3(0, 1, 1), 4.0, 0.3, 20))
+			var at := Vector3(w[0], 0.1, w[1] + 0.3)
+			sparks.append(Fx.sparks(visual, at))
+			smoke.append(Fx.smoke(visual, at))
 	# Shield bubble
 	shield_mesh = MeshInstance3D.new()
 	var sm := SphereMesh.new()
@@ -579,7 +672,7 @@ func build_visual() -> void:
 	# Blob shadow (no real-time shadows in 2002).
 	blob = MeshInstance3D.new()
 	var q := PlaneMesh.new()
-	q.size = Vector2(2.4, 3.0)
+	q.size = Vector2(2.7, 3.9)
 	blob.mesh = q
 	var bm := Retro.transparent(Retro.unshaded(Color.WHITE, Retro.blob()))
 	bm.render_priority = -1
@@ -589,37 +682,31 @@ func build_visual() -> void:
 	add_child(blob)
 
 
-func _box(size: Vector3, pos: Vector3, m: Material) -> MeshInstance3D:
+## A white plate with the racing number. spec is [position, tilt, height] from KartBody.
+func _plate(spec: Array, num: int, front: bool) -> void:
+	var holder := Node3D.new()
+	holder.position = spec[0]
+	# Labels face +Z; the front one turns round and leans back.
+	holder.basis = Basis(Vector3.UP, PI if front else 0.0) * Basis(Vector3.RIGHT, -float(spec[1]))
+	visual.add_child(holder)
+	var h: float = spec[2]
 	var mi := MeshInstance3D.new()
-	var b := BoxMesh.new()
-	b.size = size
-	mi.mesh = b
-	mi.material_override = m
-	mi.position = pos
-	visual.add_child(mi)
-	return mi
-
-func _particles(c: Color, pos: Vector3, dir: Vector3, vel: float, life: float, amount: int) -> CPUParticles3D:
-	var p := CPUParticles3D.new()
-	p.amount = amount
-	p.lifetime = life
-	p.emitting = false
-	p.local_coords = false
-	p.direction = dir
-	p.spread = 30.0
-	p.initial_velocity_min = vel * 0.6
-	p.initial_velocity_max = vel
-	p.gravity = Vector3(0, -9, 0)
-	p.scale_amount_min = 0.6
-	p.scale_amount_max = 1.2
-	var q := QuadMesh.new()
-	q.size = Vector2(0.18, 0.18)
-	q.material = Retro.particle(Color.WHITE, 3.0)
-	p.mesh = q
-	p.color = c
-	p.position = pos
-	visual.add_child(p)
-	return p
+	var q := BoxMesh.new()
+	q.size = Vector3(h * 1.6, h, 0.03)
+	mi.mesh = q
+	mi.material_override = Retro.mat(Color(0.97, 0.97, 0.94))
+	holder.add_child(mi)
+	var l := Label3D.new()
+	l.text = str(num)
+	l.font = Retro.font()
+	l.font_size = 64
+	l.pixel_size = h * 0.0128
+	l.modulate = Color(0.08, 0.08, 0.12)
+	l.outline_size = 0
+	l.shaded = false
+	l.double_sided = false
+	l.position = Vector3(0, 0, 0.022)
+	holder.add_child(l)
 
 
 func _update_visual(delta: float) -> void:
@@ -647,8 +734,13 @@ func _update_visual(delta: float) -> void:
 	var b := Basis(tilt) * Basis(Vector3.UP, _vis_yaw + _vis_spin)
 	# Body roll in turns: a cheap but effective trick.
 	b = b * Basis(Vector3.FORWARD, -in_steer * 0.06 * clampf(speed / max_speed, 0.0, 1.0))
-	var sz := 0.55 if shrink_time > 0.0 else 1.0
-	visual.transform = Transform3D(b.scaled(Vector3.ONE * lerpf(visual.basis.get_scale().x, sz, 1.0 - exp(-10.0 * delta))), Vector3(0, _hop, 0))
+	_size = lerpf(_size, 0.55 if shrink_time > 0.0 else 1.0, 1.0 - exp(-10.0 * delta))
+	_squash_v += ((1.0 - _squash) * 260.0 - _squash_v * 13.0) * delta
+	_squash = clampf(_squash + _squash_v * delta, 0.62, 1.3)
+	var wide := 1.0 / sqrt(_squash)
+	visual.transform = Transform3D(b * Basis.from_scale(Vector3(wide, _squash, wide) * _size), Vector3(0, _hop, 0))
+	# Blink while nothing can hit us, and get out of the way when a camera is inside us.
+	visual.visible = not hidden_from_camera and not (grace_time > 0.0 and spin_time <= 0.0 and fmod(grace_time, 0.16) < 0.07)
 	# Wheels
 	_wheel_rot -= speed * delta / 0.4
 	for w in wheels:
@@ -657,14 +749,20 @@ func _update_visual(delta: float) -> void:
 		fw.rotation = Vector3(0, -in_steer * 0.45, 0)
 	# Sparks show drift tier, flames show boost.
 	var tier := _tier_for(drift_charge) if drifting else -1
+	var down := is_on_floor()
 	for s in sparks:
-		s.emitting = tier >= 0 and is_on_floor()
+		s.emitting = tier >= 0 and down
 		if tier >= 0:
-			s.color = TIER_COLORS[tier]
+			s.color = TIER_COLORS[tier].lightened(0.25)
+	# Tyre smoke in a slide, dust or snow off the road, a puff from a spin.
+	var rolling := down and absf(speed) > 8.0
+	for s in smoke:
+		s.emitting = rolling and (drifting or dust.a > 0.0 or spin_time > 0.0)
+		s.color = dust if dust.a > 0.0 else Color(0.92, 0.92, 0.95, 0.55)
 	var boosting := boost_time > 0.0
 	for f in flames:
 		f.emitting = boosting
-		f.color = Color(0.4, 0.7, 1.0) if nitro_active else Color(1.0, 0.55, 0.12)
+		f.color = Color(0.55, 0.75, 1.0) if nitro_active else Color.WHITE
 	shield_mesh.visible = shield_time > 0.0 or rush_time > 0.0
 	if rig:
 		rig.steer = in_steer if spin_time <= 0.0 else 0.0

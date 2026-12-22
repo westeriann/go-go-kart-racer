@@ -1,10 +1,10 @@
 class_name UI
 extends RefCounted
-## Front-end kit in the style of a 2001-2004 console racer: slanted plates with hard
-## outlines and drop shadows, chunky italic display type with thick outlines, Tahoma for
-## the small print, a bouncing cursor on the selection and segmented level bars.
-## Colour roles: deep blue panels, white type, yellow = the cursor (whatever is selected),
-## red = the screen's main action. The checkered tab on the selection is the signature.
+## Front-end kit in the style of a 2001-2004 console racer. Panels are bolted enamel with
+## chrome rims, buttons are glossy capsules, big lettering has a painted gradient and a
+## thick ink outline, and Tahoma does the small print (see Metal for the material).
+## Colour roles: blue panels, white type, yellow = the cursor (whatever is selected),
+## red = the screen's main action. The spinning tyre beside the selection is the signature.
 
 # Panels
 const DEEP := Color("060a24")
@@ -66,8 +66,10 @@ static func text(s: String, size := 15, color := TEXT, weight := 400, shadow := 
 	ls.font_size = size
 	ls.font_color = color
 	if is_display(weight):
-		ls.outline_size = maxi(4, int(size / 5.0))
+		ls.outline_size = maxi(5, int(size / 3.6))
 		ls.outline_color = OUTLINE
+		if size >= 18:
+			l.material = lettering(size, color)
 	if shadow:
 		ls.shadow_color = Color(0, 0, 0, 0.75)
 		ls.shadow_size = 1
@@ -77,43 +79,72 @@ static func text(s: String, size := 15, color := TEXT, weight := 400, shadow := 
 	return l
 
 
-## A chamfered box: cut corners, a bright rim and a hard drop shadow.
+## Painted lettering: light at the top, a hard line through the middle, deeper below.
+## The dark outline is left alone.
+static func lettering(size: int, c: Color) -> ShaderMaterial:
+	var warm := c.b < 0.5
+	var key := "ink%d%s" % [size, warm]
+	if _fonts.has(key):
+		return _fonts[key]
+	if not _fonts.has("shader"):
+		var sh := Shader.new()
+		sh.code = """shader_type canvas_item;
+uniform float y0;
+uniform float y1;
+uniform vec3 low : source_color;
+varying float y;
+void vertex() { y = VERTEX.y; }
+void fragment() {
+	float t = clamp((y - y0) / (y1 - y0), 0.0, 1.0);
+	vec3 m = mix(mix(vec3(1.0), low, t * 0.35), mix(low * 0.92, low, (t - 0.55) * 2.0), step(0.55, t));
+	float lit = smoothstep(0.25, 0.4, max(COLOR.r, max(COLOR.g, COLOR.b)));
+	COLOR.rgb = mix(COLOR.rgb, COLOR.rgb * m + vec3(0.25) * (1.0 - t) * (1.0 - t), lit);
+}"""
+		_fonts["shader"] = sh
+	var m := ShaderMaterial.new()
+	m.shader = _fonts["shader"]
+	m.set_shader_parameter("y0", size * 0.34)
+	m.set_shader_parameter("y1", size * 1.12)
+	m.set_shader_parameter("low", Color(1.0, 0.68, 0.5) if warm else Color(0.68, 0.8, 1.0))
+	_fonts[key] = m
+	return m
+
+
+## A plain chamfered box for small pieces.
 static func box(bg: Color, radius := 10, border := RIM, border_w := 2) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = bg
 	sb.set_corner_radius_all(radius)
-	sb.corner_detail = 1
+	sb.corner_detail = 4
 	sb.border_color = border
 	sb.set_border_width_all(border_w)
 	sb.anti_aliasing = false
 	return sb
 
 
-static func _shadow(sb: StyleBoxFlat) -> StyleBoxFlat:
-	sb.shadow_color = Color(0, 0, 0, 0.55)
-	sb.shadow_size = 1
-	sb.shadow_offset = Vector2(5, 5)
-	return sb
-
-
-## A tall panel for menus, pause and results.
-static func card(padding := 20, radius := 12, alpha := 0.94) -> PanelContainer:
+## A tall bolted panel for menus, pause and results.
+static func card(padding := 20, radius := 18, _alpha := 1.0) -> PanelContainer:
 	var p := PanelContainer.new()
-	var sb := _shadow(box(Color(CARD, alpha), radius))
+	var sb := Metal.new()
+	sb.radius = radius
 	sb.set_content_margin_all(padding)
 	p.add_theme_stylebox_override("panel", sb)
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return p
 
 
-## A short slanted plate for HUD readouts and name cards.
-static func plate(padding := 12, slant := 0.22, alpha := 0.9, bg := CARD) -> PanelContainer:
+## A short dark-glass plate with a chrome rim, for name cards over the 3D view.
+static func plate(padding := 12, slant := 0.16) -> PanelContainer:
 	var p := PanelContainer.new()
-	var sb := _shadow(box(Color(bg, alpha), 4))
-	sb.skew = Vector2(slant, 0)
+	var sb := Metal.new()
+	sb.radius = 12.0
+	sb.slant = slant
+	sb.fill = Metal.GLASS
+	sb.bolts = false
+	sb.rim = 2.0
 	sb.set_content_margin_all(padding)
-	sb.content_margin_left = padding + 10
-	sb.content_margin_right = padding + 10
+	sb.content_margin_left = padding + 12
+	sb.content_margin_right = padding + 12
 	p.add_theme_stylebox_override("panel", sb)
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return p
@@ -140,29 +171,58 @@ static func spacer(h := 8) -> Control:
 	return c
 
 
-## A button glyph: white key with a hard outline, like the prompts in old console menus.
-static func keycap(s: String) -> PanelContainer:
-	var p := PanelContainer.new()
-	var sb := box(TEXT, 5, OUTLINE, 2)
-	sb.shadow_color = Color(0, 0, 0, 0.6)
-	sb.shadow_size = 1
-	sb.shadow_offset = Vector2(2, 2)
+static func cap_box(c: Color, radius: int) -> StyleBoxFlat:
+	var sb := box(c, radius, OUTLINE, 2)
+	sb.border_width_bottom = 4
 	sb.content_margin_left = 6
 	sb.content_margin_right = 6
 	sb.content_margin_top = 0
-	sb.content_margin_bottom = 1
-	p.add_theme_stylebox_override("panel", sb)
+	sb.content_margin_bottom = 3
+	return sb
+
+
+## A button glyph: white key with a hard outline, like the prompts in old console menus.
+static func keycap(s: String) -> PanelContainer:
+	var p := KeyCap.new()
+	p.key = s
+	p.add_theme_stylebox_override("panel", cap_box(TEXT, 5))
 	var l := text(s, 12, OUTLINE, 500, false)
+	p.label = l
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	# Arrow glyphs come from the display face, which draws them full size.
 	if s in ["↑", "↓", "‹", "›", "←", "→"]:
 		l.label_settings.font = font(600)
 		l.label_settings.outline_size = 0
 	p.add_child(l)
-	p.custom_minimum_size = Vector2(22, 18)
+	p.custom_minimum_size = Vector2(22, 20)
 	p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return p
+
+
+## A keycap whose label follows the device in use. Fixed ones (the How to play table) don't.
+class KeyCap extends PanelContainer:
+	var key := ""
+	var label: Label
+	var fixed := false
+
+	## Gamepad face buttons are round and in their colours; keys are white caps.
+	const PAD_COLORS := {"A": Color("3fae49"), "B": Color("d8342c"), "X": Color("2f6fe0"), "Y": Color("e8a800")}
+
+	func dress(pad: bool) -> void:
+		var on := pad and PAD_COLORS.has(label.text)
+		add_theme_stylebox_override("panel", UI.cap_box(PAD_COLORS[label.text] if on else UI.TEXT, 9 if on else 5))
+		label.label_settings.font_color = UI.TEXT if on else UI.OUTLINE
+
+	func _process(_d: float) -> void:
+		if fixed:
+			return
+		var want := GameInput.prompt(key)
+		visible = want != ""
+		if label.text != want and want != "":
+			label.text = want
+			label.label_settings.font = UI.font(600 if want in ["↑", "↓", "←", "→"] else 500)
+			dress(GameInput.pad_active)
 
 
 ## A row of [keycap] label pairs, for footers.
@@ -266,6 +326,7 @@ class Row extends Button:
 		label = l
 		text = ""
 		custom_minimum_size = Vector2(0, h)
+		resized.connect(queue_redraw)
 		focus_mode = Control.FOCUS_ALL
 		flat = true
 		for s in ["normal", "hover", "pressed", "focus", "disabled", "hover_pressed"]:
@@ -337,39 +398,36 @@ class Row extends Button:
 	func _draw() -> void:
 		var focused := has_focus()
 		var h := size.y
-		var r := Rect2(Vector2(0, 2), Vector2(size.x, h - 4))
-		var fill := Color(UI.RAISED, 0.9)
-		var edge := UI.OUTLINE
+		var item := get_canvas_item()
+		# The selected capsule swells a little as the cursor lands on it.
+		var pop := (1.0 - minf(_t * 7.0, 1.0)) * 3.0 if focused else 0.0
+		var r := Rect2(Vector2(0, 1), Vector2(size.x, h - 2)).grow(pop)
 		var ink := UI.TEXT
 		var val_ink := UI.ACCENT
 		var outlined := true
-		if primary:
-			fill = UI.RED
-		if focused:
-			fill = UI.ACCENT
-			ink = UI.ON_ACCENT
-			val_ink = UI.ON_ACCENT
-			outlined = false
 		if disabled:
-			fill = Color(UI.DEEP, 0.6)
+			Metal.badge(item, r, 99.0, Metal.DEAD, 0.0, 0.0, 0.0)
 			ink = UI.MUTED
-		UI.draw_plate(self, r, fill, edge, 2.0, 0.28)
+		elif focused:
+			Metal.badge(item, r, 99.0, Metal.YELLOW, 2.0, 0.0, 3.0)
+			ink = UI.ON_ACCENT
+			val_ink = Color("a01208")
+			outlined = false
+		elif primary:
+			Metal.badge(item, r, 99.0, Metal.RED, 2.0, 0.0, 3.0)
+		else:
+			Metal.badge(item, r, 99.0, Metal.NAVY, 0.0, 0.0, 2.0)
 		if focused:
-			# Inner white rim and the checkered tab.
-			var s := r.size.y * 0.28
-			UI.draw_checker(self, s * 0.5 + 8, r.position.y + 6, r.end.y - 6)
-			# The cursor: a bouncing arrow pointing at the selection.
-			var bob := absf(sin(_t * 7.0)) * 4.0
-			UI.draw_arrow(self, Vector2(-6 - bob, h * 0.5), 1.0, 10.0, UI.TEXT)
-		var size_px := 16 if primary else 14
-		var lx := 30.0 if focused else 22.0
-		if primary and not focused:
-			lx = 22.0
+			# The cursor: a tyre rolling on the spot.
+			Metal.tyre(item, Vector2(h * 0.5 + 1.0, h * 0.5), h * 0.5 - 6.0, _t * 7.0 + _nudge)
+		var size_px := 17 if primary else 15
+		var lx := h + 4.0 if focused else 18.0
 		if swatch.a > 0.0:
-			var sw := Rect2(lx, h * 0.5 - 6, 12, 12)
-			draw_rect(sw.grow(2), UI.OUTLINE)
-			draw_rect(sw, swatch)
-			lx += 20.0
+			var at := Vector2(lx + 7.0, h * 0.5)
+			draw_circle(at, 8.0, UI.OUTLINE)
+			draw_circle(at, 6.0, swatch)
+			draw_circle(at - Vector2(2, 2), 1.8, Color(1, 1, 1, 0.7))
+			lx += 21.0
 		var lab := label.to_upper()
 		if primary:
 			UI.draw_text_v(self, lab, 0, h, size_px, ink, 600, HORIZONTAL_ALIGNMENT_CENTER, size.x, outlined)
@@ -378,55 +436,54 @@ class Row extends Button:
 		var v := value_text().to_upper()
 		if v == "":
 			return
-		var right := size.x - 18.0 - h * 0.14
+		var right := size.x - 16.0
 		var vw := UI.text_width(v, 14)
 		var has_arrows := values.size() > 1
 		if has_arrows:
-			var off := _nudge * 3.0
-			UI.draw_arrow(self, Vector2(right + 2 + maxf(off, 0.0), h * 0.5), 1.0, 7.0, val_ink, UI.OUTLINE if not focused else UI.ACCENT)
+			UI.draw_arrow(self, Vector2(right + 2 + maxf(_nudge * 3.0, 0.0), h * 0.5), 1.0, 7.0, val_ink, UI.OUTLINE if not focused else Color("ffe98a"))
 			right -= 14.0
 		UI.draw_text_v(self, v, right - vw, h, 14, val_ink, 600, HORIZONTAL_ALIGNMENT_LEFT, -1, outlined)
 		if has_arrows:
-			var off := _nudge * 3.0
-			UI.draw_arrow(self, Vector2(right - vw - 17 + minf(off, 0.0), h * 0.5), -1.0, 7.0, val_ink, UI.OUTLINE if not focused else UI.ACCENT)
+			UI.draw_arrow(self, Vector2(right - vw - 17 + minf(_nudge * 3.0, 0.0), h * 0.5), -1.0, 7.0, val_ink, UI.OUTLINE if not focused else Color("ffe98a"))
 		if bar and has_arrows:
-			# Segmented level bar, one block per step.
+			# Level lamps, one per step, green to red like an amplifier.
 			var segs := values.size() - 1
-			var bx := size.x * 0.36
-			var bw := right - vw - 34.0 - bx
+			var bx := size.x * 0.42
+			var bw := right - vw - 32.0 - bx
 			var gap := 2.0
 			var sw := (bw - gap * (segs - 1)) / segs
 			for i in segs:
-				var on := i < index
 				var br := Rect2(bx + i * (sw + gap), h * 0.5 - 6, sw, 12)
 				draw_rect(br.grow(1), UI.OUTLINE)
-				var c := (UI.ON_ACCENT if focused else UI.ACCENT) if on else Color(UI.DEEP, 0.7)
-				draw_rect(br, c)
+				var lamp := Color("5ee07a") if i < segs * 0.6 else (Color("ffd21f") if i < segs * 0.85 else Color("ff5a3a"))
+				draw_rect(br, lamp if i < index else Color("1a2450"))
+				if i < index:
+					draw_rect(Rect2(br.position, Vector2(sw, 4)), Color(1, 1, 1, 0.45))
 
 
-## Screen title: a yellow slanted tab with the title in the display face, then a caption.
+## Screen title: big painted lettering over a chequered strip, then a caption.
 static func header(title: String, caption := "") -> VBoxContainer:
-	var v := vbox(8)
-	var tab := PanelContainer.new()
-	var sb := box(ACCENT, 3, OUTLINE, 2)
-	sb.skew = Vector2(0.3, 0)
-	sb.content_margin_left = 18
-	sb.content_margin_right = 22
-	sb.content_margin_top = 2
-	sb.content_margin_bottom = 4
-	sb.shadow_color = Color(0, 0, 0, 0.55)
-	sb.shadow_size = 1
-	sb.shadow_offset = Vector2(4, 4)
-	tab.add_theme_stylebox_override("panel", sb)
-	tab.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	tab.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var t := text(title.to_upper(), 22, ON_ACCENT, 600, false)
-	t.label_settings.outline_size = 0
-	tab.add_child(t)
-	v.add_child(tab)
+	var v := vbox(1)
+	v.add_child(text(title.to_upper(), 29, ACCENT, 600))
+	v.add_child(Chequer.new())
 	if caption != "":
+		v.add_child(spacer(3))
 		v.add_child(text(caption, 13, TEXT_2, 500))
 	return v
+
+
+## A strip of flag chequers that fades out to the right.
+class Chequer extends Control:
+	func _init() -> void:
+		custom_minimum_size = Vector2(120, 8)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _draw() -> void:
+		var n := int(size.x / 4.0)
+		for i in n:
+			for j in 2:
+				var c := UI.TEXT if (i + j) % 2 == 0 else UI.OUTLINE
+				draw_rect(Rect2(i * 4.0, j * 4.0, 4.0, 4.0), Color(c, 1.0 - pow(float(i) / n, 1.6)))
 
 
 static func section(s: String) -> Label:

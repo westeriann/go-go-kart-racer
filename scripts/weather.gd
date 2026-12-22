@@ -65,8 +65,8 @@ static func adjust(td: Dictionary, weather: String, time: String) -> Dictionary:
 		"fog":
 			d["fog"] = (d["fog"] as Color).lerp(Color(0.75, 0.76, 0.8), 0.5)
 		"snow":
-			d["sky_horizon"] = (d["sky_horizon"] as Color).lerp(Color(0.85, 0.88, 0.95), 0.5)
-			d["fog"] = (d["fog"] as Color).lerp(Color(0.86, 0.88, 0.95), 0.5)
+			d["sky_horizon"] = (d["sky_horizon"] as Color).lerp(Color(0.78, 0.85, 0.96), 0.35)
+			d["fog"] = (d["fog"] as Color).lerp(Color(0.72, 0.8, 0.94), 0.4)
 	return d
 
 

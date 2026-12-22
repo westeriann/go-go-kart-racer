@@ -73,10 +73,18 @@ static func _clear_spot(tr: Track, frac: float, side: float, clear: float) -> Ve
 		for s: float in [side, -side]:
 			var p := tr.point_at(o) + tr.right_at(o) * s * (Track.EDGE + clear)
 			if tr.dist_to_track(p) > Track.EDGE + clear * 0.8 and not tr.near_shortcut(p, clear * 0.5):
-				return Vector3(p.x, -0.4, p.z)
+				return _settle(tr, p, clear * 0.3)
 	var o2 := frac * tr.length
 	var q := tr.point_at(o2) + tr.right_at(o2) * side * (Track.EDGE + clear * 2.0)
-	return Vector3(q.x, -0.4, q.z)
+	return _settle(tr, q, clear * 0.3)
+
+
+## Sit a big thing on the lowest land under its footprint.
+static func _settle(tr: Track, p: Vector3, r: float) -> Vector3:
+	var y := tr.ground_y(p)
+	for d: Vector3 in [Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]:
+		y = minf(y, tr.ground_y(p + d * r))
+	return Vector3(p.x, y - 0.3, p.z)
 
 
 # ---------------------------------------------------------------- tunnels
@@ -202,42 +210,31 @@ static func _rope_bridge(tr: Track, o: float, len_m: float) -> void:
 		var a := _line(tr, o - 10.0, len_m + 20.0, near, -0.38)
 		var b := _line(tr, o - 10.0, len_m + 20.0, far, -0.38)
 		for i in a.size():
-			a[i].y = -0.38
-			b[i].y = -0.38
+			a[i].y = -15.0
+			b[i].y = -15.0
 		_strip_mesh(tr, a, b, 20.0, chasm)
 		var mist := Retro.transparent(Retro.glow(Color(0.5, 0.3, 1.0, 0.35), 0.8))
 		for lat: float in [6.0, 16.0, 30.0]:
-			var lo := _line(tr, o - 6.0, len_m + 12.0, side * (Track.EDGE + lat), -0.35)
-			var hi := _line(tr, o - 6.0, len_m + 12.0, side * (Track.EDGE + lat), 1.4 + lat * 0.05)
+			var lo := _line(tr, o - 6.0, len_m + 12.0, side * (Track.EDGE + lat), -15.0)
+			var hi := _line(tr, o - 6.0, len_m + 12.0, side * (Track.EDGE + lat), -5.0 - lat * 0.1)
 			_strip_mesh(tr, hi, lo, 10.0, mist)
 	tr.clear_zones.append([o - 10.0, len_m + 20.0])
 
 
-## Sunset Shores: a wooden pier section with water lapping on both sides.
+## Sunset Shores: a wooden pier over an inlet of the sea.
 static func _boardwalk(tr: Track, o: float, len_m: float) -> void:
 	var planks := Retro.two_sided(Retro.mat(Color.WHITE, Retro.plank_tex(Color(0.72, 0.55, 0.36)), Vector3(4, 1, 1)))
 	tr._quad_on_track(o, len_m, -Track.EDGE, Track.EDGE, 0.05, planks, 2.0)
-	var water := Retro.mat(Color.WHITE, Retro.noise_tex(Color(0.1, 0.55, 0.85), 0.06, 32, 11), Vector3(6, 6, 1), true)
-	water.emission_enabled = true
-	water.emission = Color(0.05, 0.2, 0.35)
-	tr.scrollers.append([water, Vector3(0.02, 0.05, 0)])
-	for side: float in [-1.0, 1.0]:
-		var a := _line(tr, o - 12.0, len_m + 24.0, side * (Track.EDGE + 0.5), -0.36)
-		var b := _line(tr, o - 12.0, len_m + 24.0, side * (Track.EDGE + 60.0), -0.36)
-		for i in a.size():
-			a[i].y = -0.36
-			b[i].y = -0.36
-		_strip_mesh(tr, a, b, 12.0, Retro.two_sided(water))
 	var pile_m := Retro.mat(Color.WHITE, Retro.bark_tex(Color(0.42, 0.3, 0.2)))
 	var piles: Array[Transform3D] = []
 	var oo := o
 	while oo <= o + len_m:
 		for side: float in [-1.0, 1.0]:
 			var p := tr.point_at(oo) + tr.right_at(oo) * side * (Track.EDGE + 0.3)
-			piles.append(Transform3D(Basis(), Vector3(p.x, p.y + 0.6, p.z)))
+			piles.append(Transform3D(Basis(), Vector3(p.x, p.y - 0.3, p.z)))
 		oo += 6.0
-	tr._multimesh([tr._mesh_part(tr._cyl(0.35, 0.4, 2.8, 6), pile_m, Transform3D()),
-		tr._mesh_part(tr._ball(0.4, 0.3, 6, 2), Retro.mat(Color(0.95, 0.95, 0.95)), Transform3D(Basis(), Vector3(0, 1.45, 0)))], piles)
+	tr._multimesh([tr._mesh_part(tr._cyl(0.35, 0.4, 4.6, 6), pile_m, Transform3D()),
+		tr._mesh_part(tr._ball(0.4, 0.3, 6, 2), Retro.mat(Color(0.95, 0.95, 0.95)), Transform3D(Basis(), Vector3(0, 2.35, 0)))], piles)
 	tr.clear_zones.append([o - 12.0, len_m + 24.0])
 
 
@@ -254,7 +251,7 @@ static func _choc_river(tr: Track, o: float, width: float) -> void:
 	var b: Array = []
 	for i in 41:
 		var x := -200.0 + i * 10.0
-		var q := Vector3(p.x, -0.37, p.z) + r * x
+		var q := Vector3(p.x, -0.95, p.z) + r * x
 		a.append(q - t * width * 0.5)
 		b.append(q + t * width * 0.5)
 	tr._strip(st, a, b, 20.0)

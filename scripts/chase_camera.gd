@@ -41,7 +41,9 @@ func _physics_process(delta: float) -> void:
 	var back := Vector3(sin(_yaw), 0, cos(_yaw))
 	var tp := target.global_position
 	# High and back enough that the driver (and Tango's afro) never hides the road ahead.
-	var desired := tp + back * (6.7 + sf * 1.0) + Vector3.UP * (2.85 + sf * 0.2)
+	# Lead the lag, or the kart shrinks into the distance in the fast classes.
+	var lead := Vector3(target.velocity.x, 0, target.velocity.z) * 0.05
+	var desired := tp + lead + back * (6.7 + sf * 1.0) + Vector3.UP * (2.85 + sf * 0.2)
 	var p := global_position
 	p.x = lerpf(p.x, desired.x, 1.0 - exp(-12.0 * delta))
 	p.z = lerpf(p.z, desired.z, 1.0 - exp(-12.0 * delta))

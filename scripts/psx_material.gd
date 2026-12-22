@@ -8,6 +8,9 @@ extends ShaderMaterial
 ##   blocks at the low angles of a racing camera)
 ## - vertices snapped to a coarse screen grid: the famous PS1 wobble
 ## - partly affine texture mapping: textures swim a little on big polygons
+## - tops of things are tinted by the sky and undersides by the ground (painted light)
+## - shiny paint reflects a fake sky, the sphere-map trick of every 2001-2004 car model
+## - cut-out textures for leaves and grass
 ## - untextured surfaces still get a faint speckle so nothing looks like clean plastic
 ## Strength is set globally through the psx_snap and psx_affine shader globals. Both are 0 in
 ## every preset: the wobble and swim made textures crawl while driving (see Settings).
@@ -61,6 +64,11 @@ var cull_mode := BaseMaterial3D.CULL_BACK:
 	set(v):
 		cull_mode = v
 		_rebuild()
+## Leaves and grass: texels are fully there or fully gone.
+var cutout := false:
+	set(v):
+		cutout = v
+		_rebuild()
 var transparency := BaseMaterial3D.TRANSPARENCY_DISABLED:
 	set(v):
 		transparency = v
@@ -86,10 +94,10 @@ func _push_emission() -> void:
 func _rebuild() -> void:
 	var alpha := transparency != BaseMaterial3D.TRANSPARENCY_DISABLED
 	var two := cull_mode == BaseMaterial3D.CULL_DISABLED
-	var key := "%d%d%d" % [int(lit), int(two), int(alpha)]
+	var key := "%d%d%d%d" % [int(lit), int(two), int(alpha), int(cutout)]
 	if not _shaders.has(key):
 		var s := Shader.new()
-		s.code = shader_code(lit, two, alpha)
+		s.code = shader_code(lit, two, alpha, cutout)
 		_shaders[key] = s
 	shader = _shaders[key]
 
@@ -109,15 +117,17 @@ static func grain_texture() -> Texture2D:
 	return _grain
 
 
-static func shader_code(is_lit: bool, two_sided: bool, alpha: bool) -> String:
+static func shader_code(is_lit: bool, two_sided: bool, alpha: bool, cut := false) -> String:
 	var modes := PackedStringArray()
 	modes.append("vertex_lighting" if is_lit else "unshaded")
 	modes.append("cull_disabled" if two_sided else "cull_back")
 	if is_lit:
 		modes.append("specular_schlick_ggx")
-	var out := "ALBEDO = c.rgb;\n\tEMISSION = emission_color.rgb;\n\tROUGHNESS = mix(1.0, 0.35, shine);\n\tSPECULAR = mix(0.04, 0.6, shine);"
+	var out := "c.rgb *= mix(sky_down.rgb, sky_up.rgb, hemi);\n\tif (shine > 0.0) { c.rgb = shine_on(c.rgb, NORMAL, VIEW, INV_VIEW_MATRIX); }\n\tALBEDO = c.rgb;\n\tEMISSION = emission_color.rgb;\n\tROUGHNESS = mix(1.0, 0.35, shine);\n\tSPECULAR = mix(0.04, 0.6, shine);"
 	if not is_lit:
 		out = "ALBEDO = c.rgb + emission_color.rgb;"
+	if cut:
+		out += "\n\tif (c.a < 0.5) { discard; }"
 	if alpha:
 		out += "\n\tALPHA = c.a;"
 	return """shader_type spatial;
@@ -125,6 +135,11 @@ render_mode %s;
 
 global uniform float psx_snap;
 global uniform float psx_affine;
+global uniform vec4 sky_up : source_color;
+global uniform vec4 sky_down : source_color;
+global uniform vec4 refl_top : source_color;
+global uniform vec4 refl_horizon : source_color;
+global uniform vec4 refl_ground : source_color;
 uniform vec4 albedo : source_color = vec4(1.0);
 uniform sampler2D tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable, hint_default_white;
 uniform float grain = 0.0;
@@ -134,6 +149,16 @@ uniform vec4 emission_color : source_color = vec4(0.0, 0.0, 0.0, 1.0);
 uniform float use_vcol = 0.0;
 uniform float shine = 0.0;
 varying vec3 affine_uv;
+varying float hemi;
+
+// A painted horizon wrapped round the bodywork: dark ground, a bright band, then sky.
+vec3 shine_on(vec3 base, vec3 n, vec3 v, mat4 inv_view) {
+	vec3 r = mat3(inv_view) * reflect(-v, n);
+	vec3 e = mix(refl_ground.rgb, refl_horizon.rgb, smoothstep(-0.12, 0.02, r.y));
+	e = mix(e, refl_top.rgb, smoothstep(0.1, 0.55, r.y));
+	float f = 0.16 + 0.5 * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 3.0);
+	return mix(base, e, f) + smoothstep(0.03, 0.0, abs(r.y - 0.07)) * refl_horizon.rgb * 0.16;
+}
 
 void vertex() {
 	UV = UV * uv_scale.xy + uv_offset.xy;
@@ -144,6 +169,7 @@ void vertex() {
 		clip.xy = round(clip.xy / clip.w * grid) / grid * clip.w;
 	}
 	POSITION = clip;
+	hemi = normalize(MODEL_NORMAL_MATRIX * NORMAL).y * 0.5 + 0.5;
 	// UV * w with w, divided per pixel, gives screen-linear (affine) UVs.
 	affine_uv = vec3(UV * clip.w, clip.w);
 }
