@@ -38,20 +38,25 @@ Sources:
 |---|---|---|
 | 1 | Kart drives, chase camera | Built |
 | 2 | Hop-drift with three spark tiers, boosts, nitro, air tricks | Built |
-| 3 | Spline-built tracks (2), laps, sectors, timing | Built |
+| 3 | Spline-built tracks, laps, sectors, timing | Built |
 | 4 | 7 AI racers with racing lines, drifting, item use, rubber-banding | Built |
 | 5 | Retro visual pass, HUD, minimap, generated music and SFX | Built |
 | 6 | Items: Turbo Soda, Bottle Rocket, Gumball Trap, Bubble Shield, Rocket Rush | Built |
-| 7 | Menus, racer select (4 racers with stats), track select, results | Built |
-| next | Grand prix cups, time trial ghosts, split-screen, real 3D models and textures | Not started |
+| 7 | Menus, racer select with stats, track select, results | Built |
+| 8 | Grand Prix cups, Time Trial ghosts, Battle, 2-player split screen, unlocks | Built |
+| 9 | Six tracks with their own set pieces, weather, announcer | Built |
+| 10 | Speed classes, shortcuts, challenges, Windows build | Built |
+| 11 | Polish pass: own kart per racer, new graphics, sound, UI and feel | Built |
+| next | Adventure hub, replays with TV cameras, garage parts that change stats | Ideas |
 
 ## Tuning reference
 
 | Value | Number |
 |---|---|
 | Base top speed | 27 m/s × racer speed stat |
-| Drift tiers (seconds held) | 0.55 / 1.15 / 1.9 |
-| Drift boost length (seconds) | 0.45 / 0.85 / 1.3 |
+| Drift tiers (seconds held) | 0.6 / 1.25 / 2.0 |
+| Drift boost length (seconds) | 0.6 / 1.0 / 1.55 |
+| Safe time after a hit | 1.5 s (`Kart.GRACE`) |
 | Turbo start window | start holding accelerate 0.45–1.3 s before GO |
 | Too-early stall | holding for more than 2.2 s before GO |
 | Rubber band | ±0.09 % of top speed per metre behind or ahead, clamped to 0.88–1.12 |
@@ -79,3 +84,15 @@ Sources:
 - **Announcer:** Kenney's Voiceover Pack (CC0), chosen from a shortlist. A fighting-game
   style chain (pitch down, low boost, compression, slapback echo, hall reverb) gives it the
   arena boom of that era's announcers. GP races open with "Round N".
+## Polish pass: graphics, sound and UI
+
+- **Land and sky:** each track sits on a vertex-coloured terrain grid (`Terrain`) that always
+  stays under the road, below a painted sky with clouds, sun, stars and far ridges
+  (`PaintedSky`). Plants are cut-out cards and low-poly crowns (`Foliage`), as on PS2.
+- **Paint:** shiny materials reflect a fake sky, the cheap environment-map trick of the era.
+- **Sprites, not physics:** flames, smoke, sparks and dust are 16x16 sprites (`Fx`).
+- **Sound is pre-rendered.** Music and effects used to be synthesised while racing, which
+  caused hitches. `tools/bake_audio.mjs` renders them and `tools/pack_audio.gd` packs them.
+- **UI:** bolted blue enamel with chrome rims, glossy capsules, painted lettering, and a
+  rolling tyre as the cursor (`Metal`, `UI`). Yellow is always the selection and red the
+  screen's main action. The earlier UI is kept on the `ui-classic` branch.

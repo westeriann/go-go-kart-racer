@@ -168,7 +168,7 @@ Drivers blink, lean into turns, look into corners and glance at rivals beside th
 pump a fist after hitting someone, shake a fist when overtaken, see stars when spun out,
 open their mouths on big air, and cheer or slump at the finish. Each one has their own
 gibberish voice pitch and one-liners shown in speech bubbles. Your racer's face appears
-live in the bottom-left of the HUD.
+live above the speedometer.
 
 ## Callouts and the victory podium
 
@@ -198,13 +198,15 @@ Enter confirms and Esc goes back.
 - **Settings:** master, music and effects volume, announcer voice (Male, Female or Off), fullscreen, a **Pixelation** slider
   (0% is no filter, 50% the standard look of 288p pixels, fewer colours and dithering, 100% the
   chunkiest), **Units** (Metric km/h or Imperial mph for the speedometer), laps,
-  rival difficulty (Easy, Normal, Hard), driver chatter and camera shake. Changes save as you
+  rival difficulty (Easy, Normal, Hard), driver chatter, camera shake and gamepad vibration. Changes save as you
   make them, to `user://settings.cfg`.
 - **Pause** (Esc) has Resume, Restart race, Settings and Quit to menu.
 
-The menus and HUD copy early-2000s console racers: slanted outlined plates, chunky italic
-numbers, a bouncing arrow on whatever is selected, segmented volume bars, and panels that
-swoosh in from the side.
+The menus copy the front ends of early-2000s console racers: bolted blue enamel panels with
+chrome rims, glossy buttons, a racing tyre that rolls beside whatever is selected, and your
+kart on a turntable in a garage. In a race, a speedometer shows your speed with the nitro tank
+round its edge and your drift charge inside it, and your item sits inside a tyre at the top.
+Button prompts switch between keyboard and gamepad depending on which you used last.
 
 ## Pre-race intro
 
@@ -226,11 +228,13 @@ The lines are Kenney's [Voiceover Pack](https://kenney.nl/assets/voiceover-pack)
 `audio/announcer/`). They run through an effects chain on their own audio bus: pitched down,
 lows boosted, compressed with a little grit, a two-tap slapback echo and a big hall reverb.
 Pick **Male** (default), **Female** or **Off** under Settings > Announcer.
+
 ## Tests
 
 ```
 godot --headless --path . --import
 godot --headless --path . --fixed-fps 60 --script res://tests/test_runner.gd
+bash tools/run_tests.sh <godot>      # the same tests in five parallel parts, under a minute
 godot --path . --rendering-driver opengl3 --fixed-fps 60 --script res://tests/capture.gd
 ```
 
