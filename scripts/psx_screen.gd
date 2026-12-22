@@ -2,10 +2,7 @@ class_name PsxScreen
 extends CanvasLayer
 ## Full-screen pass over the 3D view, under the HUD: big low-res pixels and a reduced
 ## colour depth with ordered (Bayer) dithering, the way early-2000s console frame
-## buffers looked on a TV. Settings.retro_look picks the strength.
-
-## [pixel grid, colour levels per channel, dither strength] per Settings.RETRO_LOOKS entry.
-const LOOKS := [[Vector2(854, 480), 255.0, 0.0], [Vector2(854, 480), 47.0, 0.7], [Vector2(512, 288), 40.0, 0.8]]
+## buffers looked on a TV. Settings.pixelation (0-100) picks the strength.
 
 var _rect: ColorRect
 var _mat: ShaderMaterial
@@ -30,10 +27,10 @@ func _process(_d: float) -> void:
 
 
 func _sync() -> void:
-	if Settings.retro_look == _look:
+	if Settings.pixelation == _look:
 		return
-	_look = Settings.retro_look
-	var l: Array = LOOKS[clampi(_look, 0, LOOKS.size() - 1)]
+	_look = Settings.pixelation
+	var l: Array = Settings.pixel_look(_look)
 	_rect.visible = _look > 0
 	_mat.set_shader_parameter("res", l[0])
 	_mat.set_shader_parameter("levels", l[1])

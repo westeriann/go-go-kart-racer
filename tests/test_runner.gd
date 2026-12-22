@@ -15,9 +15,9 @@ func _initialize() -> void:
 	SaveData.reset()
 	await process_frame
 	for t: String in ["test_track_geometry", "test_mirror_and_hazards", "test_track_features", "test_announcer", "test_item_weights", "test_characters",
-			"test_drift_boost", "test_lap_logic", "test_settings_file", "test_save_and_unlocks", "test_tagline", "test_menu_screens",
+			"test_drift_boost", "test_drift_steering", "test_speed_classes", "test_pixelation_and_units", "test_lap_logic", "test_settings_file", "test_save_and_unlocks", "test_tagline", "test_menu_screens",
 			"test_custom_kart", "test_intro", "test_new_items", "test_split_screen", "test_demo_and_attract",
-			"test_time_trial", "test_battle", "test_grand_prix"]:
+			"test_time_trial", "test_battle", "test_grand_prix", "test_shortcut_lanes", "test_challenges"]:
 		if await call(t) != true:
 			failed += 1
 			push_error("FAIL %s: did not finish" % t)
@@ -25,6 +25,11 @@ func _initialize() -> void:
 		if await test_ai_race(ti) != true:
 			failed += 1
 			push_error("FAIL ai race %d did not finish" % ti)
+	# The fastest class has to stay drivable for the AI too.
+	for ti in GameData.TRACKS.size():
+		if await test_ai_race(ti, 3) != true:
+			failed += 1
+			push_error("FAIL 200cc ai race %d did not finish" % ti)
 	print("Results: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -72,6 +77,9 @@ func _reset_settings() -> void:
 	Settings.paint = 0
 	Settings.trim = 0
 	Settings.number = 7
+	Settings.units = 0
+	Settings.pixelation = 50
+	Settings.speed_class = 1
 
 
 ## True when a parent clips this control, like the tagline ticker's long text strip.
@@ -140,7 +148,8 @@ func test_menu_screens() -> bool:
 	await _frames(3)
 	var screen := Rect2(Vector2(-1, -1), Vector2(856, 482))
 	var opens := {"title": Callable(), "modes": menu._open_modes, "customize": menu._open_customize,
-		"howto": menu._open_howto, "settings": menu._open_settings, "records": menu._open_records}
+		"howto": menu._open_howto, "settings": menu._open_settings, "records": menu._open_records,
+		"challenges": menu._open_challenges}
 	for m: Array in Menu.MODES:
 		var key: String = m[0]
 		opens["setup " + key] = func() -> void: menu._push(menu._setup_screen(key))
@@ -355,6 +364,234 @@ func test_drift_boost() -> bool:
 	return true
 
 
+## Drifting steers like a classic kart racer: steering out of the drift widens the arc,
+## steering into it tightens it, the kart keeps its speed, and a drift can start after
+## the hop as long as drift is held and you steer.
+func test_drift_steering() -> bool:
+	var w := _flat_test_world()
+	var world: Node3D = w[0]
+	var k: Kart = w[1]
+	k.in_throttle = 1.0
+	await _frames(150)
+	var top := k.speed
+	# Hop with no steering, then steer half a second later: the drift still starts.
+	k.in_drift = true
+	k.in_steer = 0.0
+	await _frames(30)
+	check(not k.drifting, "a hop without steering is not a drift yet")
+	k.in_steer = 1.0
+	await _frames(3)
+	check(k.drifting and k.drift_dir == 1, "steering while still holding drift starts it after the hop")
+	# Compare turn rates: into the drift, neutral, and out of it.
+	var rates := {}
+	for s: float in [1.0, 0.0, -1.0]:
+		k.in_steer = s
+		await _frames(10)
+		var y0 := k.yaw
+		await _frames(30)
+		rates[s] = absf(angle_difference(y0, k.yaw)) / 0.5
+	print("  drift turn rates  in %.2f  neutral %.2f  out %.2f rad/s" % [rates[1.0], rates[0.0], rates[-1.0]])
+	check(rates[1.0] > rates[0.0] and rates[0.0] > rates[-1.0], "steering into the drift tightens it, out of it widens it")
+	check(rates[-1.0] < k.turn_rate * 0.35, "steering out gives a wide, nearly straight arc")
+	check(k.drifting, "the drift holds through all of that")
+	check(k.speed > top * 0.95, "drifting keeps nearly full speed (%.1f of %.1f)" % [k.speed, top])
+	k.in_drift = false
+	k.in_steer = 0.0
+	await _frames(2)
+	check(k.boost_time > 0.0, "a long drift releases into a boost")
+	world.free()
+	return true
+
+
+## Engine classes: each one is faster, a class change never compounds, Time Trial is
+## always 150cc, and rockets keep up with the karts.
+func test_speed_classes() -> bool:
+	var k := Kart.new()
+	k.setup(GameData.RACERS[0].duplicate(), false)
+	var base_speed := k.max_speed
+	var last := 0.0
+	var faster := true
+	for i in Settings.CLASSES.size():
+		k.set_speed_class(Settings.CLASS_SPEED[i])
+		faster = faster and k.max_speed > last
+		last = k.max_speed
+	check(faster, "every class is faster than the one before")
+	k.set_speed_class(Settings.CLASS_SPEED[3])
+	k.set_speed_class(Settings.CLASS_SPEED[3])
+	check(is_equal_approx(k.max_speed, base_speed * Settings.CLASS_SPEED[3]), "applying a class twice does not stack")
+	k.set_speed_class(1.0)
+	check(is_equal_approx(k.max_speed, base_speed), "50cc is the original pace")
+	k.free()
+	var race := Race.new()
+	root.add_child(race)
+	race.setup(0, 0, {"mode": "tt", "cc": 0, "no_hud": true, "seed": 1})
+	await process_frame
+	check(race.speed_class == Settings.TT_CLASS, "Time Trial always runs %s" % Settings.CLASSES[Settings.TT_CLASS])
+	race.free()
+	race = Race.new()
+	root.add_child(race)
+	race.setup(0, 0, {"cc": 3, "no_hud": true, "seed": 1})
+	await process_frame
+	check(is_equal_approx(race.player.class_mult, Settings.CLASS_SPEED[3]), "the race applies the chosen class to every kart")
+	var r := Rocket.new()
+	race.add_child(r)
+	r.launch(race, race.player, race.karts[0])
+	check(r.speed > 58.0 * 1.6, "rockets fly faster in faster classes")
+	race.free()
+	await process_frame
+	return true
+
+
+## The pixelation slider maps 50% to the standard look and 0% to no filter; speed
+## readouts follow the chosen units; both survive a save and load.
+func test_pixelation_and_units() -> bool:
+	var mid: Array = Settings.pixel_look(50)
+	check(mid[0] == Vector2(512, 288) and is_equal_approx(mid[1], 40.0) and is_equal_approx(mid[2], 0.8), "pixelation 50% is the standard 512x288 look")
+	var lo: Array = Settings.pixel_look(0)
+	var hi: Array = Settings.pixel_look(100)
+	check(lo[0] == Vector2(854, 480) and is_equal_approx(lo[2], 0.0), "pixelation 0% leaves the image alone")
+	check(hi[0].y < mid[0].y and hi[1] < mid[1], "pixelation 100% is chunkier than 50%")
+	Settings.units = 0
+	check(Settings.speed_readout(100.0 / 3.6) == 100 and Settings.speed_unit() == "KM/H", "metric shows km/h")
+	Settings.units = 1
+	check(Settings.speed_readout(100.0 / 3.6) == 62 and Settings.speed_unit() == "MPH", "imperial shows mph")
+	Settings.pixelation = 70
+	Settings.speed_class = 3
+	Settings.save()
+	Settings.units = 0
+	Settings.pixelation = 50
+	Settings.speed_class = 1
+	Settings.load_file()
+	check(Settings.units == 1 and Settings.pixelation == 70 and Settings.speed_class == 3, "units, pixelation and class survive a save and load")
+	# Saves from before the slider map Off / Soft / Crunchy onto it.
+	var cfg := ConfigFile.new()
+	cfg.set_value("display", "retro_look", 1)
+	cfg.save(Settings.path)
+	Settings.load_file()
+	check(Settings.pixelation == 20, "an old Soft retro look becomes 20% pixelation")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Settings.path))
+	_reset_settings()
+	return true
+
+## Every race track has a shortcut that leaves the road through a gap in the wall,
+## clearly runs outside it, is shorter than the road, and that AI karts can drive lap
+## after lap without getting stuck or losing their lap count.
+func test_shortcut_lanes() -> bool:
+	for ti in GameData.TRACKS.size():
+		var name: String = GameData.TRACKS[ti]["name"]
+		var tr := Track.new()
+		tr.build(GameData.TRACKS[ti])
+		check(tr.shortcuts.size() == 1, "%s has a shortcut" % name)
+		var s: Dictionary = tr.shortcuts[0]
+		var c: Curve3D = s["curve"]
+		check(float(s["length"]) < float(s["o1"]) - float(s["o0"]), "%s: the %s is shorter than the road" % [name, s["name"]])
+		var far := 0.0
+		for i in 21:
+			far = maxf(far, tr.dist_to_track(c.sample_baked(c.get_baked_length() * i / 20.0)))
+		check(far > Track.EDGE + Track.SC_HALF + 2.0, "%s: the lane really leaves the road (%.0f m out)" % [name, far])
+		var gaps := 0
+		var n := int(ceil(tr.length / Track.STEP))
+		for i in n:
+			var o := tr.length * i / n
+			if tr._wall_cut(tr.point_at(o) + tr.right_at(o) * float(s["side"]) * Track.EDGE):
+				gaps += 1
+		check(gaps >= 6, "%s: the wall opens at the fork and the merge (%d posts)" % [name, gaps])
+		check(not tr.shortcut_at(c.sample_baked(c.get_baked_length() * 0.5)).is_empty(), "%s: the lane middle counts as the shortcut" % name)
+		tr.free()
+	# Three laps with two karts forced through and the rest on the road: nobody gets
+	# stuck and every shortcut lap is counted.
+	for ti in [0, 5]:
+		var race := Race.new()
+		root.add_child(race)
+		race.setup(ti, 0, {"laps": 3, "autopilot": true, "no_hud": true, "seed": 7, "cc": 2})
+		var forced: Array[Kart] = [race.karts[0], race.karts[4]]
+		for k in race.karts:
+			(race.drivers[k] as AIDriver).force_shortcut = 1 if k in forced else 0
+		var frames := 0
+		while race.state != "results" and frames < 60 * 150:
+			await physics_frame
+			frames += 1
+		var resp := 0
+		var cut_laps := 0
+		for k in race.karts:
+			resp += k.respawns
+		for k in forced:
+			cut_laps += k.shortcut_laps
+		var name: String = GameData.TRACKS[ti]["name"]
+		print("  %s, 3 laps with two karts cutting: %d/8 finished, %d of 6 shortcut laps, %d respawns" % [name, race.finish_order.size(), cut_laps, resp])
+		check(race.finish_order.size() == 8, "%s: every kart finishes cutting through the shortcut" % name)
+		check(cut_laps == 6, "%s: every shortcut lap is counted" % name)
+		check(resp <= 1, "%s: nobody gets stuck in the lane" % name)
+		race.free()
+		await process_frame
+	return true
+
+
+## Challenge rules, stars on the memory card and what stars unlock.
+func test_challenges() -> bool:
+	check(Challenges.count() == 18 and Challenges.LIST.size() == GameData.TRACKS.size(), "three challenges on every track")
+	SaveData.reset()
+	var race := Race.new()
+	root.add_child(race)
+	race.setup(0, 0, {"laps": 3, "no_hud": true, "seed": 1, "cc": 2})
+	await process_frame
+	var k := race.player
+	check(not Challenges.met(["drift", 3.0, ""], k, 1, race), "no drift, no drift star")
+	k.best_drift = 3.2
+	check(Challenges.met(["drift", 3.0, ""], k, 6, race), "a 3 second drift counts in any place")
+	check(Challenges.met(["win", 2, ""], k, 1, race) and not Challenges.met(["win", 3, ""], k, 1, race), "win at a class counts only at that class or faster")
+	k.items_used = 1
+	check(not Challenges.met(["no_items", 0, ""], k, 1, race), "using an item spoils the no-items win")
+	k.shortcut_laps = 2
+	check(not Challenges.met(["shortcut", 0, ""], k, 2, race), "missing the shortcut on one lap fails it")
+	k.shortcut_laps = 3
+	check(Challenges.met(["shortcut", 0, ""], k, 3, race) and not Challenges.met(["shortcut", 0, ""], k, 4, race), "shortcut every lap needs a top 3")
+	k.times_hit = 1
+	check(not Challenges.met(["clean", 0, ""], k, 1, race), "a spin-out spoils the clean race")
+	race.laps = 2
+	check(not Challenges.met(["drift", 3.0, ""], k, 1, race), "races under 3 laps do not count")
+	race.laps = 3
+	k.lap_times = [21.0, 18.9]
+	check(not Challenges.met(["tt_lap", 19.0, ""], k, 1, race), "lap goals only count in Time Trial")
+	race.mode = "tt"
+	check(Challenges.met(["tt_lap", 19.0, ""], k, 1, race), "a Time Trial lap under the target counts")
+	race.mode = "race"
+	race.speed_class = 1
+	var res := Challenges.evaluate(race, k, 1)
+	check((res[0] as Array).size() == 2 and SaveData.stars.size() == 2, "a race can earn several stars at once")
+	check((res[1] as Array).is_empty() and not SaveData.is_unlocked("paint_ruby"), "two stars unlock nothing yet")
+	check((Challenges.evaluate(race, k, 1)[0] as Array).is_empty(), "a star is only earned once")
+	SaveData.stars.append("1_0")
+	race.track_index = 1
+	k.tricks = 3
+	res = Challenges.evaluate(race, k, 1)
+	check("paint_ruby" in res[1], "the third star unlocks Ruby Flake paint")
+	check(Challenges.stars_on(0) == 2 and Challenges.stars_on(1) == 1 + int(SaveData.has_star("1_1")) + int(SaveData.has_star("1_2")), "stars are counted per track")
+	for t in 6:
+		for i in 3:
+			if not SaveData.has_star(Challenges.key(t, i)):
+				SaveData.stars.append(Challenges.key(t, i))
+	SaveData.stars.erase("5_2")
+	race.track_index = 5
+	race.speed_class = 2
+	k.items_used = 0
+	res = Challenges.evaluate(race, k, 1)
+	check(SaveData.is_unlocked("racer_gus") and "paint_star" in res[1], "all 18 stars unlock Superstar paint, and Gus along the way")
+	SaveData.save()
+	SaveData.reset()
+	SaveData.load_file()
+	check(SaveData.stars.size() == 18, "stars survive a save and load")
+	var gus := -1
+	for i in GameData.RACERS.size():
+		if GameData.RACERS[i]["name"] == "Gus":
+			gus = i
+	check(gus >= GameData.GRID_RACERS and GameData.RACERS[gus]["locked"] == "racer_gus", "Gus is a hidden racer")
+	race.free()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(SaveData.path))
+	SaveData.reset()
+	await process_frame
+	return true
+
 func test_lap_logic() -> bool:
 	var race := Race.new()
 	root.add_child(race)
@@ -391,15 +628,15 @@ func test_lap_logic() -> bool:
 	return true
 
 
-func test_ai_race(ti: int) -> bool:
+func test_ai_race(ti: int, cc := 1) -> bool:
 	var race := Race.new()
 	root.add_child(race)
-	race.setup(ti, 1, {"laps": 1, "autopilot": true, "no_hud": true, "seed": 7})
+	race.setup(ti, 1, {"laps": 1, "autopilot": true, "no_hud": true, "seed": 7, "cc": cc})
 	var frames := 0
 	while race.state != "results" and frames < 60 * 150:
 		await physics_frame
 		frames += 1
-	var name: String = GameData.TRACKS[ti]["name"]
+	var name: String = "%s %s" % [GameData.TRACKS[ti]["name"], Settings.CLASSES[cc]] if cc != 1 else String(GameData.TRACKS[ti]["name"])
 	var finishers := race.finish_order.size()
 	var total_respawns := 0
 	for k in race.karts:
@@ -410,7 +647,7 @@ func test_ai_race(ti: int) -> bool:
 	print("  %s: %d/%d finished, winner %.1f s, %d respawns, %.0f s simulated" % [name, finishers, race.karts.size(), best, total_respawns, frames / 60.0])
 	check(race.state == "results", "%s: race reaches results" % name)
 	check(finishers >= 6, "%s: most AI karts finish a lap" % name)
-	check(best > 25.0 and best < 75.0, "%s: winning lap time is sane" % name)
+	check(best > 12.0 and best < 75.0, "%s: winning lap time is sane" % name)
 	check(total_respawns <= 4, "%s: AI rarely needs respawning" % name)
 	# Victory ceremony: the top three land on their steps and the ceremony ends.
 	var pod := race.podium
@@ -462,7 +699,7 @@ func test_track_features() -> bool:
 	var candy := Track.new()
 	root.add_child(candy)
 	candy.build(GameData.TRACKS[3])
-	check(candy.bumpers.size() == 5, "Candy Canyon has gumdrop bumpers")
+	check(candy.bumpers.size() > 5, "Candy Canyon has gumdrop bumpers, on the road and in Gumdrop Alley")
 	check(candy.surface_at(float(candy.patches[0][0]) + 4.0, 3.0) == "caramel", "Candy Canyon has a caramel patch")
 	candy.free()
 	var neon := Track.new()

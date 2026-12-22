@@ -13,12 +13,16 @@ const UNLOCKS := [
 	["mirror", "Mirror mode", "Win trophies in the Rocket and Comet Cups"],
 	["paint_gold", "Gold Leaf paint", "Win gold in any cup"],
 	["paint_prism", "Prism paint", "Win gold in the All-Star Cup"],
+	["paint_ruby", "Ruby Flake paint", "Earn 3 challenge stars"],
+	["racer_gus", "Gus Gearbox", "Earn 9 challenge stars"],
+	["paint_star", "Superstar paint", "Earn all 18 challenge stars"],
 ]
 
 static var trophies := {}     # cup index -> best finish (1 gold, 2 silver, 3 bronze)
 static var best := {}         # track key -> {"time", "lap", "racer"}
 static var ghosts := {}       # track key -> PackedFloat32Array of x, y, z, yaw at GHOST_HZ
 static var unlocked: Array = []
+static var stars: Array = []      # challenge keys, see Challenges.key()
 static var races := 0
 static var wins := 0
 static var _loaded := false
@@ -34,6 +38,7 @@ static func reset() -> void:
 	best = {}
 	ghosts = {}
 	unlocked = []
+	stars = []
 	races = 0
 	wins = 0
 	_loaded = true
@@ -48,6 +53,7 @@ static func load_file() -> void:
 	best = cfg.get_value("times", "best", {})
 	ghosts = cfg.get_value("times", "ghosts", {})
 	unlocked = cfg.get_value("unlocks", "keys", [])
+	stars = cfg.get_value("challenges", "stars", [])
 	races = cfg.get_value("stats", "races", 0)
 	wins = cfg.get_value("stats", "wins", 0)
 
@@ -58,9 +64,14 @@ static func save() -> void:
 	cfg.set_value("times", "best", best)
 	cfg.set_value("times", "ghosts", ghosts)
 	cfg.set_value("unlocks", "keys", unlocked)
+	cfg.set_value("challenges", "stars", stars)
 	cfg.set_value("stats", "races", races)
 	cfg.set_value("stats", "wins", wins)
 	cfg.save(path)
+
+
+static func has_star(key: String) -> bool:
+	return key in stars
 
 
 static func is_unlocked(key: String) -> bool:

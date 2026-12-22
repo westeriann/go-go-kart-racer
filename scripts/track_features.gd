@@ -72,7 +72,7 @@ static func _clear_spot(tr: Track, frac: float, side: float, clear: float) -> Ve
 		var o := fposmod(frac + k * 0.04, 1.0) * tr.length
 		for s: float in [side, -side]:
 			var p := tr.point_at(o) + tr.right_at(o) * s * (Track.EDGE + clear)
-			if tr.dist_to_track(p) > Track.EDGE + clear * 0.8:
+			if tr.dist_to_track(p) > Track.EDGE + clear * 0.8 and not tr.near_shortcut(p, clear * 0.5):
 				return Vector3(p.x, -0.4, p.z)
 	var o2 := frac * tr.length
 	var q := tr.point_at(o2) + tr.right_at(o2) * side * (Track.EDGE + clear * 2.0)

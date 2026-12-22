@@ -9,6 +9,9 @@ const SHOULDER := 6.0
 const EDGE := ROAD_HALF + CURB + SHOULDER
 const WALL_H := 1.1
 const STEP := 2.0
+## Shortcut lanes are narrower than the road and have low rails.
+const SC_HALF := 3.4
+const SC_RAIL := 0.9
 
 var data: Dictionary
 var curve := Curve3D.new()
@@ -39,6 +42,8 @@ var spinners: Array = []
 var flickers: Array[Node3D] = []
 ## Stretches kept clear of scattered scenery (water, gorge): [offset, length].
 var clear_zones: Array = []
+## Shortcut lanes: {"curve", "o0", "o1", "side", "style", "name", "kind", "drag", "length"}.
+var shortcuts: Array[Dictionary] = []
 var _mx := 1.0
 var _rng := RandomNumberGenerator.new()
 
@@ -63,8 +68,10 @@ func build(d: Dictionary, mirrored := false) -> void:
 	var r0 := float(r[1]) * _mx
 	var r1 := float(r[2]) * _mx
 	ramp = [float(r[0]), minf(r0, r1), maxf(r0, r1), 9.0, 2.0]
+	_plan_shortcuts()
 	_build_surface()
 	_build_walls()
+	Shortcuts.build(self)
 	_build_ground()
 	_build_start()
 	_build_pads()
@@ -108,6 +115,36 @@ func surface_at(o: float, lat: float) -> String:
 		if d >= 0.0 and d <= float(p[1]) and lat >= float(p[2]) - 0.5 and lat <= float(p[3]) + 0.5:
 			return String(p[4])
 	return ""
+
+
+## Track data "shortcut": [from, to, style, name, surface]. The lane cuts across the
+## inside of the bend between the two fractions. Lanes are narrow and full of hazards,
+## so they are only a little quicker unless you carry a boost through them.
+func _plan_shortcuts() -> void:
+	var sc: Array = data.get("shortcut", [])
+	if sc.is_empty():
+		return
+	var o0 := float(sc[0]) * length
+	var o1 := float(sc[1]) * length
+	var c := shortcut_curve(o0, o1)
+	var plen := c.get_baked_length()
+	shortcuts.append({"curve": c, "o0": o0, "o1": o1, "side": float(c.get_meta("side")), "style": String(sc[2]),
+		"name": String(sc[3]), "kind": String(sc[4]), "length": plen,
+		"drag": 1.0})
+
+
+## The shortcut lane under a position, or an empty dictionary.
+func shortcut_at(pos: Vector3, margin := 0.3) -> Dictionary:
+	for s: Dictionary in shortcuts:
+		var q := (s["curve"] as Curve3D).get_closest_point(pos)
+		if Vector2(pos.x - q.x, pos.z - q.z).length() <= SC_HALF + margin:
+			return s
+	return {}
+
+
+## True when scenery at `pos` would stand in (or within `extra` metres of) a shortcut lane.
+func near_shortcut(pos: Vector3, extra: float) -> bool:
+	return not shortcut_at(pos, extra).is_empty()
 
 
 func in_clear_zone(o: float) -> bool:
@@ -203,6 +240,23 @@ func yaw_at(o: float) -> float:
 	var t := tangent_at(o)
 	return atan2(-t.x, -t.z)
 
+
+## A shortcut path from inside the road at o0 to inside the road at o1, bowing across
+## the inside of the bend. The ends run along the road so the fork reads as a lane.
+func shortcut_curve(o0: float, o1: float) -> Curve3D:
+	var mid := (o0 + o1) * 0.5
+	var chord_mid := (point_at(o0) + point_at(o1)) * 0.5
+	var side := 1.0 if lateral_of(chord_mid, mid) >= 0.0 else -1.0
+	var lat := side * (ROAD_HALF - 2.5)
+	var a := point_at(o0) + right_at(o0) * lat
+	var b := point_at(o1) + right_at(o1) * lat
+	var h := a.distance_to(b) * 0.26
+	var c := Curve3D.new()
+	c.bake_interval = 1.0
+	c.add_point(a, Vector3.ZERO, tangent_at(o0) * h)
+	c.add_point(b, -tangent_at(o1) * h, Vector3.ZERO)
+	c.set_meta("side", side)
+	return c
 
 func offset_of(pos: Vector3) -> float:
 	return curve.get_closest_offset(pos)
@@ -312,6 +366,30 @@ func _strip(st: SurfaceTool, a: Array, b: Array, u_len: float, faces = null) -> 
 			faces.append_array([p0, p1, q0, q0, p1, q1])
 
 
+## Like _strip, but leaves out segments whose `keep` entry is false (wall gaps).
+func _strip_kept(st: SurfaceTool, a: Array, b: Array, u_len: float, keep: Array, faces = null) -> void:
+	var dist := 0.0
+	for i in a.size() - 1:
+		var step := (a[i + 1] as Vector3).distance_to(a[i])
+		var u0 := dist / u_len
+		var u1 := (dist + step) / u_len
+		dist += step
+		if not keep[i]:
+			continue
+		var p0: Vector3 = a[i]
+		var p1: Vector3 = a[i + 1]
+		var q0: Vector3 = b[i]
+		var q1: Vector3 = b[i + 1]
+		_v(st, p0, Vector2(u0, 0))
+		_v(st, p1, Vector2(u1, 0))
+		_v(st, q0, Vector2(u0, 1))
+		_v(st, q0, Vector2(u0, 1))
+		_v(st, p1, Vector2(u1, 0))
+		_v(st, q1, Vector2(u1, 1))
+		if faces is Array:
+			faces.append_array([p0, p1, q0, q0, p1, q1])
+
+
 func _build_walls() -> void:
 	var wall_m := Retro.two_sided(Retro.mat(Color.WHITE, Retro.wall_tex(data["wall_a"], data["wall_b"])))
 	var cap_m := Retro.two_sided(Retro.mat(Color(0.85, 0.85, 0.88)))
@@ -345,12 +423,16 @@ func _build_walls() -> void:
 			ground_out.append(outer + Vector3.UP * WALL_H)
 			col_top.append(inner + Vector3.UP * 4.0)
 			col_bot.append(inner - Vector3.UP * 0.5)
-		_strip(st, top_in, bot_in, 2.0)
-		_strip(cap, top_in, top_out, 4.0)
-		_strip(skirt, top_out, bot_out, 4.0)
+		# Gaps where a shortcut lane leaves or rejoins the road.
+		var keep: Array = []
+		for i in n:
+			keep.append(not (_wall_cut(bot_in[i]) or _wall_cut(bot_in[i + 1])))
+		_strip_kept(st, top_in, bot_in, 2.0, keep)
+		_strip_kept(cap, top_in, top_out, 4.0, keep)
+		_strip_kept(skirt, top_out, bot_out, 4.0, keep)
 		var dummy := SurfaceTool.new()
 		dummy.begin(Mesh.PRIMITIVE_TRIANGLES)
-		_strip(dummy, col_top, col_bot, 1.0, col)
+		_strip_kept(dummy, col_top, col_bot, 1.0, keep, col)
 	var mesh := ArrayMesh.new()
 	for pair in [[st, wall_m], [cap, cap_m], [skirt, skirt_m]]:
 		var s: SurfaceTool = pair[0]
@@ -361,6 +443,14 @@ func _build_walls() -> void:
 	mi.mesh = mesh
 	add_child(mi)
 	_static_faces(PackedVector3Array(col))
+
+
+func _wall_cut(p: Vector3) -> bool:
+	for s: Dictionary in shortcuts:
+		var q := (s["curve"] as Curve3D).get_closest_point(p)
+		if Vector2(p.x - q.x, p.z - q.z).length() <= SC_HALF + 0.4:
+			return true
+	return false
 
 
 func _build_ground() -> void:
@@ -549,7 +639,7 @@ func _scatter(parts: Array, count: int, near: float, far: float, smin: float, sm
 		var lat := side * (EDGE + near + _rng.randf() * (far - near))
 		var p := point_at(o) + right_at(o) * lat
 		p.y = -0.4
-		if dist_to_track(p) < EDGE + near * 0.7 or in_clear_zone(o):
+		if dist_to_track(p) < EDGE + near * 0.7 or in_clear_zone(o) or near_shortcut(p, 4.0 + 3.0 * smax):
 			continue
 		if data["theme"] == "beach" and p.x * _mx < -140.0:
 			continue
@@ -615,7 +705,8 @@ func _lamps(c: Color, energy: float, spacing: float) -> void:
 	while o < length:
 		for side: float in [-1.0, 1.0]:
 			var p := point_at(o) + right_at(o) * side * (EDGE + 1.4)
-			lamps.append(Transform3D(Basis(), Vector3(p.x, p.y - 0.4, p.z)))
+			if not near_shortcut(p, 2.0):
+				lamps.append(Transform3D(Basis(), Vector3(p.x, p.y - 0.4, p.z)))
 		o += spacing
 	_multimesh([
 		_mesh_part(_cyl(0.12, 0.16, 6.0), pole_m, Transform3D(Basis(), Vector3(0, 3.0, 0))),
@@ -859,7 +950,7 @@ func _scatter_boxes(m: Material, count: int, near: float, far: float, w: Vector2
 		var ww := _rng.randf_range(w.x, w.y)
 		var lat := side * (EDGE + near + ww * 0.5 + _rng.randf() * (far - near))
 		var p := point_at(o) + right_at(o) * lat
-		if dist_to_track(p) < EDGE + near + ww * 0.5 or in_clear_zone(o):
+		if dist_to_track(p) < EDGE + near + ww * 0.5 or in_clear_zone(o) or near_shortcut(p, ww):
 			continue
 		var hh := _rng.randf_range(h.x, h.y)
 		xforms.append(Transform3D(basis_at(o).scaled(Vector3(ww, hh, ww)), Vector3(p.x, -0.4 + hh * 0.5, p.z)))
@@ -911,6 +1002,8 @@ func _build_billboards() -> void:
 		var side: float = -1.0 if i % 2 == 0 else 1.0
 		var b := basis_at(o)
 		var p := point_at(o) + b.x * side * (EDGE + 6.0)
+		if near_shortcut(p, 8.0):
+			continue
 		# +Z of the board faces the track so the front label reads from the road.
 		var face_b := Basis.looking_at(b.x * side, Vector3.UP)
 		var board := MeshInstance3D.new()

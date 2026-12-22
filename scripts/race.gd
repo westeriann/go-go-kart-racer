@@ -15,6 +15,9 @@ const TT_SODAS := 3
 var laps := 3
 var mode := "race"
 var mirror := false
+## Engine class (index into Settings.CLASSES) and its speed multiplier.
+var speed_class := 1
+var cc_mult := 1.0
 var td: Dictionary
 var track: Track
 var karts: Array[Kart] = []
@@ -40,6 +43,8 @@ var track_index := 0
 var racer_index := 0
 var autopilot := false
 var results_shown := false
+## Challenges the player finished this race: [texts, unlock keys].
+var challenge_news: Array = [[], []]
 var podium: Podium
 var intro: Intro
 var opts := {}
@@ -74,6 +79,8 @@ func setup(t_index: int, r_index: int, options := {}) -> void:
 	mirror = bool(opts.get("mirror", false))
 	laps = int(opts.get("laps", 3))
 	autopilot = bool(opts.get("autopilot", false)) or mode == "demo"
+	speed_class = Settings.TT_CLASS if mode == "tt" else clampi(int(opts.get("cc", 1)), 0, Settings.CLASSES.size() - 1)
+	cc_mult = Settings.CLASS_SPEED[speed_class]
 	rng.seed = int(opts.get("seed", Time.get_ticks_usec()))
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	var base: Dictionary = GameData.ARENA if mode == "battle" else GameData.TRACKS[t_index]
@@ -222,6 +229,7 @@ func _spawn_karts(r_index: int, r2_index: int) -> void:
 			data = GameData.RACERS[ri].duplicate()
 			data["number"] = AI_NUMBERS[ri % AI_NUMBERS.size()]
 		k.setup(data, hi >= 0)
+		k.set_speed_class(cc_mult)
 		k.spoke.connect(_on_spoke)
 		var row := slot / 2
 		var o := track.length - 6.0 - row * 7.0 - (3.0 if slot % 2 == 1 else 0.0)
@@ -502,7 +510,8 @@ func _update_progress(k: Kart) -> void:
 		k.total_progress = (k.raw_lap - 1) * L + o
 	# Fell off or escaped: put it back.
 	var below := k.global_position.y < track.point_at(o).y - 5.0
-	if below or absf(k.lateral) > Track.EDGE + 2.5:
+	k.on_shortcut = absf(k.lateral) > Track.ROAD_HALF and not track.shortcut_at(k.global_position, 1.5).is_empty()
+	if below or (absf(k.lateral) > Track.EDGE + 2.5 and not k.on_shortcut):
 		respawn(k)
 	elif k.is_on_floor():
 		k.last_good_offset = o
@@ -513,8 +522,12 @@ func _on_lap(k: Kart) -> void:
 		return
 	if k.raw_lap == 1:
 		k.lap_start = race_time
+		k.shortcut_this_lap = false
 		return
 	k.lap_times.append(race_time - k.lap_start)
+	if k.shortcut_this_lap:
+		k.shortcut_laps += 1
+		k.shortcut_this_lap = false
 	k.lap_start = race_time
 	if k.raw_lap > laps and not k.finished:
 		k.finished = true
@@ -544,6 +557,16 @@ func _update_surface(k: Kart) -> void:
 	var kind: String = track.surface_at(k.track_offset, k.lateral) if on_road else ""
 	var drag := 0.72 if kind == "sand" else (0.66 if kind == "mud" else (0.6 if kind == "caramel" else 1.0))
 	k.surface_mult = (1.0 if on_road else 0.58) * drag
+	# A shortcut lane has its own surface; its drag means it pays off most with a boost.
+	if not on_road and k.on_shortcut:
+		var lane := track.shortcut_at(k.global_position, 1.5)
+		if not lane.is_empty():
+			kind = String(lane["kind"])
+			k.surface_mult = float(lane["drag"])
+			if not k.shortcut_this_lap:
+				k.shortcut_this_lap = true
+				if k in humans:
+					k.say("SHORTCUT!", Color(1.0, 0.9, 0.3))
 	k.on_ice = kind == "ice" and k.is_on_floor()
 	if k in humans and kind != String(k.get_meta("surface", "")) and kind != "":
 		match kind:
@@ -581,6 +604,7 @@ func _bumpers_and_rings(k: Kart) -> void:
 			k.velocity.y = 4.5
 			if _near_human(k):
 				Sfx.play("boing")
+			k.bumps += 1
 			if k in humans:
 				k.say("BOING!", Color(1.0, 0.5, 0.8))
 				var cam := camera_for(k)
@@ -593,6 +617,7 @@ func _bumpers_and_rings(k: Kart) -> void:
 		if dd >= 0.0 and dd <= 2.5 and absf(k.lateral - float(rg[1])) < 2.7:
 			k.apply_boost(1.3, 1.55)
 			k.pad_cooldown = 0.6
+			k.rings_hit += 1
 			if k in humans:
 				Sfx.play("boost")
 				k.say("RING BOOST!", Color(0.3, 1.0, 1.0))
@@ -616,6 +641,7 @@ func use_item(k: Kart) -> void:
 		return
 	var it := k.item
 	k.item = ""
+	k.items_used += 1
 	match it:
 		"soda":
 			k.apply_boost(1.3, 1.45)
@@ -1089,9 +1115,12 @@ func _show_results() -> void:
 		k.frozen = true
 		k.speed = 0.0
 		k.velocity = Vector3.ZERO
+	if player and mode in ["race", "gp", "tt"]:
+		challenge_news = Challenges.evaluate(self, player, ordered.find(player) + 1)
 	if mode == "tt":
 		_tt_results()
 		return
+	_announce_challenges(null)
 	if mode == "demo":
 		exit_requested.emit("menu")
 		return
@@ -1129,6 +1158,28 @@ func _tt_results() -> void:
 	if tt_new_record:
 		Sfx.play("fanfare")
 		var mc := MemCard.new("save")
+		_announce_challenges(mc)
+		add_child(mc)
+	else:
+		_announce_challenges(null)
+
+
+## Shows finished challenges and anything they unlocked on a memory card save.
+func _announce_challenges(mc: MemCard) -> void:
+	var done: Array = challenge_news[0]
+	if done.is_empty():
+		return
+	var own := mc == null
+	if own:
+		mc = MemCard.new("save")
+	for t: String in done:
+		mc.notes.append("STAR: %s" % t)
+	for key: String in challenge_news[1]:
+		mc.notes.append("%s unlocked" % SaveData.unlock_name(key))
+	if player:
+		_announce(player, "CHALLENGE COMPLETE!", Color(1.0, 0.85, 0.2))
+	Sfx.play("fanfare")
+	if own:
 		add_child(mc)
 
 

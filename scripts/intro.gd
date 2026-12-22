@@ -29,7 +29,7 @@ func setup(r: Race) -> void:
 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	cam = Camera3D.new()
 	cam.fov = 58.0
-	cam.near = 0.1
+	cam.near = 0.35
 	cam.far = 900.0
 	add_child(cam)
 	cam.current = true

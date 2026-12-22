@@ -8,8 +8,11 @@ signal boosted
 signal spoke(kart: Kart, text: String, kind: String)
 
 const GRAVITY := 24.0
-const DRIFT_TIERS := [0.55, 1.15, 1.9]
-const DRIFT_BOOST := [0.45, 0.85, 1.3]
+const DRIFT_TIERS := [0.6, 1.25, 2.0]
+const DRIFT_BOOST := [0.6, 1.0, 1.55]
+## Drift turn rate (share of the normal turn rate) when steering out of, neutral to and
+## into the drift. Out gives a wide, almost straight arc; in tightens it.
+const DRIFT_TURN := [0.22, 0.78, 1.45]
 const DRIFT_NAMES := ["DRIFT BOOST!", "SUPER DRIFT!", "ULTRA DRIFT!"]
 const TIER_COLORS := [Color(0.35, 0.7, 1.0), Color(1.0, 0.55, 0.1), Color(1.0, 0.3, 1.0)]
 const BASE_SPEED := 27.0
@@ -25,6 +28,8 @@ var max_speed := BASE_SPEED
 var accel := BASE_ACCEL
 var turn_rate := BASE_TURN
 var weight := 1.0
+## Engine class multiplier (50cc = 1.0); see Settings.CLASSES.
+var class_mult := 1.0
 
 # Inputs written by a driver every physics frame
 var in_throttle := 0.0
@@ -56,6 +61,18 @@ var shrink_time := 0.0
 var ink_time := 0.0
 ## On an ice patch: velocity lags behind where the kart points.
 var on_ice := false
+## In a shortcut lane (set by Race each frame).
+var on_shortcut := false
+## Per-race stats that challenges read.
+var times_hit := 0
+var items_used := 0
+var tricks := 0
+var bumps := 0
+var rings_hit := 0
+var shortcut_laps := 0
+var shortcut_this_lap := false
+var drift_time := 0.0
+var best_drift := 0.0
 var _ice_h := Vector3.ZERO
 ## Sideways push from conveyor belts, in m/s along right().
 var push := 0.0
@@ -130,6 +147,15 @@ func setup(data: Dictionary, player := false) -> void:
 	build_visual()
 
 
+## Apply an engine class: faster top speed, punchier acceleration and a little more
+## steering so corners stay makeable as the speed goes up.
+func set_speed_class(mult: float) -> void:
+	max_speed = max_speed / class_mult * mult
+	accel = accel / pow(class_mult, 1.15) * pow(mult, 1.15)
+	turn_rate = turn_rate / pow(class_mult, 0.5) * pow(mult, 0.5)
+	class_mult = mult
+
+
 func forward() -> Vector3:
 	return Vector3(-sin(yaw), 0.0, -cos(yaw))
 
@@ -177,6 +203,7 @@ func spin_out() -> bool:
 		react("happy", 0.6)
 		return false
 	spin_time = 1.1
+	times_hit += 1
 	react("hurt")
 	drifting = false
 	drift_charge = 0.0
@@ -208,11 +235,13 @@ func _physics_process(delta: float) -> void:
 	if grounded:
 		if drift_pressed and spin_time <= 0.0:
 			_hop_v = 3.4
-		if in_drift and not drifting and _drift_hold < 0.4 and absf(in_steer) > 0.3 and speed > 10.0 and spin_time <= 0.0:
+		# Hold drift and steer to start sliding, any time after the hop.
+		if in_drift and not drifting and absf(in_steer) > 0.35 and speed > 10.0 and spin_time <= 0.0 and _hop <= 0.05:
 			drifting = true
 			drift_dir = 1 if in_steer > 0.0 else -1
 			drift_charge = 0.0
 			drift_tier = -1
+			drift_time = 0.0
 	elif drift_pressed and airtime > 0.05 and trick_time < 0.0 and not trick_done and spin_time <= 0.0:
 		trick_time = 0.0
 		if is_player:
@@ -224,9 +253,11 @@ func _physics_process(delta: float) -> void:
 			drifting = false
 			drift_charge = 0.0
 		else:
-			var into := clampf(in_steer * drift_dir, 0.0, 1.0)
+			# Sparks charge with time, faster the harder you work the stick either way.
 			if grounded:
-				drift_charge += delta * (0.8 + 0.45 * into)
+				drift_charge += delta * (0.8 + 0.55 * absf(in_steer))
+			drift_time += delta
+			best_drift = maxf(best_drift, drift_time)
 			add_nitro(5.0 * delta)
 			var tier := _tier_for(drift_charge)
 			if tier != drift_tier:
@@ -249,8 +280,10 @@ func _physics_process(delta: float) -> void:
 	var rate := 0.0
 	if spin_time <= 0.0 and stall_time <= 0.0:
 		if drifting:
-			var into_amt := in_steer * drift_dir
-			rate = drift_dir * turn_rate * lerpf(0.5, 1.5, (into_amt + 1.0) * 0.5)
+			# Steer within the drift: out of it for a wide arc, into it for a tight one.
+			var into_amt := clampf(in_steer * drift_dir, -1.0, 1.0)
+			var share: float = lerpf(DRIFT_TURN[1], DRIFT_TURN[2], into_amt) if into_amt >= 0.0 else lerpf(DRIFT_TURN[1], DRIFT_TURN[0], -into_amt)
+			rate = drift_dir * turn_rate * share
 		else:
 			var steer_scale := clampf(absf(speed) / 6.0, 0.0, 1.0)
 			var high := clampf(absf(speed) / (max_speed * 1.4), 0.0, 1.0)
@@ -285,7 +318,8 @@ func _physics_process(delta: float) -> void:
 		speed = move_toward(speed, 0.0, 1.0 * delta)
 
 	# --- Move ---
-	var slide := rgt * (-drift_dir * 1.8) if drifting else Vector3.ZERO
+	# A little outward slide sells the drift without dragging the kart off its line.
+	var slide := rgt * (-drift_dir * 1.1 * clampf(speed / max_speed, 0.0, 1.0)) if drifting else Vector3.ZERO
 	slide += rgt * push
 	var h := fwd * speed + slide
 	if on_ice and grounded:
@@ -390,6 +424,7 @@ func _on_land() -> void:
 		trick_done = false
 		apply_boost(0.8, 1.38)
 		add_nitro(20.0)
+		tricks += 1
 		say("TRICK! +NITRO", Color(0.3, 1.0, 0.6))
 		react("happy", 0.5)
 		if is_player:

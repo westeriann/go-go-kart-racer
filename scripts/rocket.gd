@@ -24,6 +24,7 @@ func launch_comet(r: Race, k: Kart) -> void:
 	radius = 2.2
 	blast = 7.0
 	race = r
+	speed *= r.cc_mult
 	owner_kart = k
 	target = r.leader_for_comet(k)
 	offset = k.track_offset + 3.0
@@ -77,6 +78,7 @@ func _add_trail(c: Color, amount: int) -> void:
 
 func launch(r: Race, k: Kart, t: Kart) -> void:
 	race = r
+	speed *= r.cc_mult
 	owner_kart = k
 	target = t
 	offset = k.track_offset + 3.0

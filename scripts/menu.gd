@@ -232,15 +232,15 @@ func _title_screen() -> Control:
 	tag_row.add_child(Tagline.new(332.0))
 	col.add_child(tag_row)
 	col.add_child(UI.spacer(6))
-	var items := [["Race", _open_modes], ["Customize kart", _open_customize], ["Records", _open_records],
+	var items := [["Race", _open_modes], ["Challenges", _open_challenges], ["Customize kart", _open_customize], ["Records", _open_records],
 		["How to play", _open_howto], ["Settings", _open_settings], ["Quit", _quit]]
 	for it: Array in items:
-		var r := UI.Row.new(it[0], 30)
+		var r := UI.Row.new(it[0], 28)
 		r.custom_minimum_size.x = 272
 		r.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		r.pressed.connect(it[1])
 		col.add_child(r)
-		col.add_child(UI.spacer(3))
+		col.add_child(UI.spacer(2))
 	var foot := UI.hints([["↑ ↓", "Select"], ["Enter", "Confirm"]])
 	foot.position = Vector2(40, 480 - 24 - 20)
 	s.add_child(foot)
@@ -250,6 +250,10 @@ func _title_screen() -> Control:
 
 func _open_modes() -> void:
 	_push(_modes_screen())
+
+
+func _open_challenges() -> void:
+	_push(_challenges_screen())
 
 
 func _open_customize() -> void:
@@ -399,6 +403,12 @@ func _setup_screen(mode: String) -> Control:
 			Settings.save()
 			_refresh_racer_info(mode))
 		v.add_child(track_row)
+	if mode != "tt":
+		var cc_row := UI.Row.new("Class", 30).set_values(Settings.CLASSES, Settings.speed_class)
+		cc_row.changed.connect(func(i: int) -> void:
+			Settings.speed_class = i
+			Settings.save())
+		v.add_child(cc_row)
 	if mode == "race" or mode == "2p":
 		var laps_row := UI.Row.new("Laps", 30).set_values(["1", "2", "3", "4", "5"], Settings.laps - 1)
 		laps_row.changed.connect(func(i: int) -> void:
@@ -503,7 +513,66 @@ func _refresh_racer_info(mode := "race") -> void:
 		if mode == "tt":
 			var rec: Dictionary = SaveData.best.get(SaveData.track_key(Settings.track, bool(last["mirror"])), {})
 			cap = "Record %s" % Hud.fmt_time(float(rec["time"])) if rec.size() > 0 else "No record yet"
+		if mode in ["race", "tt"]:
+			cap += "  ·  %d/3 stars" % Challenges.stars_on(Settings.track)
 		_show_track(Settings.track, cap)
+
+
+## Three challenges per track with their stars, and what the next stars unlock.
+func _challenges_screen() -> Control:
+	SaveData.ensure_loaded()
+	var s := _screen()
+	var card := UI.card(18)
+	card.position = Vector2(24, 18)
+	card.custom_minimum_size.x = 806
+	s.add_child(card)
+	var v := UI.vbox(0)
+	card.add_child(v)
+	var got := SaveData.stars.size()
+	v.add_child(UI.header("Challenges", "%d of %d stars  ·  earned in races and cups of %d or more laps" % [got, Challenges.count(), Challenges.MIN_LAPS]))
+	v.add_child(UI.spacer(8))
+	var cols := UI.hbox(22)
+	v.add_child(cols)
+	var halves: Array[VBoxContainer] = [UI.vbox(2), UI.vbox(2)]
+	for h in halves:
+		h.custom_minimum_size.x = 372
+		cols.add_child(h)
+	for t in Challenges.LIST.size():
+		var col := halves[0] if t < 3 else halves[1]
+		if t % 3 != 0:
+			col.add_child(UI.spacer(6))
+		var head := UI.hbox(8)
+		head.add_child(UI.text(String(GameData.TRACKS[t]["name"]).to_upper(), 12, UI.ACCENT, 600))
+		head.add_child(UI.text("%d/3" % Challenges.stars_on(t), 12, UI.TEXT_2, 500, false))
+		col.add_child(head)
+		var list := Challenges.for_track(t)
+		for i in list.size():
+			var done := SaveData.has_star(Challenges.key(t, i))
+			var row := UI.hbox(8)
+			var star := StarIcon.new()
+			star.lit = done
+			row.add_child(star)
+			var lbl := UI.text(Challenges.text(list[i]), 12, UI.TEXT if done else UI.TEXT_2, 500, false)
+			lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			row.add_child(lbl)
+			col.add_child(row)
+	v.add_child(UI.spacer(10))
+	var foot := UI.hbox(16)
+	v.add_child(foot)
+	var back := UI.Row.new("Back", 34)
+	back.custom_minimum_size.x = 200
+	back.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	back.pressed.connect(_pop)
+	foot.add_child(back)
+	var next := ""
+	for su: Array in Challenges.STAR_UNLOCKS:
+		if got < int(su[0]):
+			next = "Next: %s at %d stars" % [SaveData.unlock_name(String(su[1])), int(su[0])]
+			break
+	var nl := UI.text(next if next != "" else "Every star earned. Superstar!", 13, UI.TEXT_2, 500)
+	nl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	foot.add_child(nl)
+	return s
 
 
 ## Memory card contents: trophies and best times on the left, unlocks on the right.
@@ -512,7 +581,7 @@ func _records_screen() -> Control:
 	var s := _screen()
 	var card := UI.card(20)
 	card.position = Vector2(24, 24)
-	card.custom_minimum_size.x = 600
+	card.custom_minimum_size.x = 760
 	s.add_child(card)
 	var v := UI.vbox(0)
 	card.add_child(v)
@@ -524,7 +593,7 @@ func _records_screen() -> Control:
 	left.custom_minimum_size.x = 250
 	cols.add_child(left)
 	var right := UI.vbox(3)
-	right.custom_minimum_size.x = 280
+	right.custom_minimum_size.x = 430
 	cols.add_child(right)
 	left.add_child(UI.text("TROPHIES", 11, UI.ACCENT, 600))
 	for i in GameData.CUPS.size():
@@ -551,13 +620,21 @@ func _records_screen() -> Control:
 		h.add_child(UI.text(Hud.fmt_time(float(rec["time"])) if rec.size() > 0 else "—", 13, UI.TEXT_2, 500, false))
 		left.add_child(h)
 	right.add_child(UI.text("UNLOCKS", 11, UI.ACCENT, 600))
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 14)
+	grid.add_theme_constant_override("v_separation", 6)
+	right.add_child(grid)
 	for u: Array in SaveData.UNLOCKS:
 		var got := SaveData.is_unlocked(u[0])
-		right.add_child(UI.text(u[1], 13, UI.TEXT if got else UI.TEXT_2, 500, false))
+		var cell := UI.vbox(1)
+		cell.custom_minimum_size.x = 208
+		cell.add_child(UI.text(u[1], 13, UI.TEXT if got else UI.TEXT_2, 500, false))
 		var how := UI.text("Unlocked" if got else u[2], 11, UI.ACCENT if got else UI.TEXT_2, 500, false)
 		how.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		how.custom_minimum_size.x = 270
-		right.add_child(how)
+		how.custom_minimum_size.x = 208
+		cell.add_child(how)
+		grid.add_child(cell)
 	v.add_child(UI.spacer(14))
 	var back := UI.Row.new("Back", 36)
 	back.custom_minimum_size.x = 200
@@ -749,3 +826,26 @@ class TrackView extends Control:
 		draw_polyline(pts, UI.TEXT, 2.5, true)
 		draw_circle(pts[0], 5.0, UI.OUTLINE)
 		draw_circle(pts[0], 3.5, UI.ACCENT)
+
+
+## A five-point star: gold when earned, an outline when not.
+class StarIcon extends Control:
+	var lit := false
+
+	func _ready() -> void:
+		custom_minimum_size = Vector2(16, 16)
+		size_flags_vertical = Control.SIZE_SHRINK_CENTER
+
+	func _draw() -> void:
+		var c := size * 0.5
+		var pts := PackedVector2Array()
+		for i in 10:
+			var r := 7.5 if i % 2 == 0 else 3.2
+			var a := -PI / 2.0 + i * PI / 5.0
+			pts.append(c + Vector2(cos(a), sin(a)) * r)
+		if lit:
+			draw_colored_polygon(pts, UI.ACCENT)
+		else:
+			draw_colored_polygon(pts, Color(UI.OUTLINE, 0.6))
+		pts.append(pts[0])
+		draw_polyline(pts, UI.OUTLINE if lit else UI.MUTED, 1.5, true)
