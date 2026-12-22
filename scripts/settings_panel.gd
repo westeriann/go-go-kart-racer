@@ -13,15 +13,16 @@ var done: UI.Row
 
 
 func _init() -> void:
-	var sb := UI.box(Color(UI.CARD, 0.97), 16)
-	sb.set_content_margin_all(24)
+	var sb := Metal.new()
+	sb.radius = 18.0
+	sb.set_content_margin_all(20)
 	add_theme_stylebox_override("panel", sb)
 	custom_minimum_size = Vector2(568, 0)
 	Settings.ensure_loaded()
 	var v := UI.vbox(0)
 	add_child(v)
 	v.add_child(UI.header("Settings", "Changes save as you make them"))
-	v.add_child(UI.spacer(16))
+	v.add_child(UI.spacer(8))
 	var cols := UI.hbox(24)
 	v.add_child(cols)
 	var left := UI.vbox(2)
@@ -51,7 +52,7 @@ func _init() -> void:
 	_option(right, "Vibration", ONOFF, int(Settings.rumble), func(i: int) -> void: Settings.rumble = i == 1)
 	_option(right, "Units", ["Metric", "Imperial"], Settings.units, func(i: int) -> void: Settings.units = i)
 
-	v.add_child(UI.spacer(20))
+	v.add_child(UI.spacer(12))
 	var foot := UI.hbox(16)
 	v.add_child(foot)
 	foot.add_child(UI.hints([["← →", "Change"], ["Esc", "Back"]]))
@@ -88,14 +89,14 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _section(parent: Control, title: String, first := false) -> void:
 	if not first:
-		parent.add_child(UI.spacer(16))
+		parent.add_child(UI.spacer(8))
 	var l := UI.section(title)
 	parent.add_child(l)
 	parent.add_child(UI.spacer(4))
 
 
 func _option(parent: Control, label: String, values: Array, index: int, apply: Callable) -> UI.Row:
-	var r := UI.Row.new(label, 32)
+	var r := UI.Row.new(label, 29)
 	r.set_values(values, index)
 	r.changed.connect(func(i: int) -> void:
 		apply.call(i)

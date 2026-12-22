@@ -9,7 +9,7 @@ var _t := 0.0
 
 func _ready() -> void:
 	layer = 6
-	_tag = UI.plate(8, 0.22, 0.95, UI.ACCENT)
+	_tag = UI.plate(8)
 	_tag.position = Vector2(16, 16)
 	add_child(_tag)
 	var l := UI.text("DEMO", 26, UI.ON_ACCENT, 600, false)

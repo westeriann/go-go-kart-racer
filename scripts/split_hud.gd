@@ -11,6 +11,7 @@ var _suffix: Label
 var _lap: Label
 var _tag: Label
 var _item: Hud.ItemIcon
+var _slot: Hud.TyreSlot
 var _nitro: ColorRect
 var _ink: Hud.InkBlots
 var _words: Control
@@ -41,27 +42,25 @@ func setup(r: Race, k: Kart, i: int) -> void:
 	_lap = UI.text("LAP 1/3", 16, UI.TEXT, 600)
 	lv.add_child(_lap)
 	# Place on the right.
-	var right := UI.plate(6)
-	right.position = Vector2(854 - 10 - 92, 10)
-	right.custom_minimum_size.x = 92
-	add_child(right)
-	var rh := UI.hbox(4)
-	right.add_child(rh)
-	_place = UI.text("1", 34, UI.ACCENT, 600)
+	var rh := UI.hbox(2)
+	add_child(rh)
+	rh.resized.connect(func() -> void: rh.position = Vector2(854 - 12 - rh.size.x, 0))
+	_place = UI.text("1", 50, UI.ACCENT, 600)
 	rh.add_child(_place)
-	_suffix = UI.text("ST", 16, UI.TEXT, 600)
+	_suffix = UI.text("ST", 21, UI.ACCENT, 600)
 	_suffix.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	rh.add_child(_suffix)
 	# Item and nitro along the bottom.
-	var slot := UI.plate(4)
-	slot.position = Vector2(10, 240 - 10 - 52)
-	add_child(slot)
+	_slot = Hud.TyreSlot.new()
+	_slot.size = Vector2(64, 64)
+	_slot.position = Vector2(8, 240 - 8 - 64)
+	add_child(_slot)
 	_item = Hud.ItemIcon.new()
-	_item.custom_minimum_size = Vector2(44, 44)
-	slot.add_child(_item)
+	_item.size = Vector2(64, 64)
+	_slot.add_child(_item)
 	var bar_bg := ColorRect.new()
 	bar_bg.color = Color(UI.OUTLINE, 0.85)
-	bar_bg.position = Vector2(70, 240 - 22)
+	bar_bg.position = Vector2(80, 240 - 22)
 	bar_bg.size = Vector2(124, 10)
 	add_child(bar_bg)
 	_nitro = ColorRect.new()
@@ -89,6 +88,8 @@ func _process(_delta: float) -> void:
 		shown = Items.INFO.keys()[int(Time.get_ticks_msec() / 70) % Items.INFO.size()]
 	if _item.item != shown:
 		_item.show_item(shown)
+	_slot.spinning = kart.item_roll > 0.0
+	_slot.full = shown != "" and not _slot.spinning
 	_nitro.size.x = 120.0 * kart.nitro / 100.0
 	_ink.strength = clampf(kart.ink_time / 1.2, 0.0, 1.0)
 

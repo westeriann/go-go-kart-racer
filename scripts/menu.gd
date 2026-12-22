@@ -1,7 +1,7 @@
 class_name Menu
 extends Node3D
 ## Title menu in the style of a 2001-2004 console racer front end: your kart on a
-## turntable, a slanted blue band with a checkered edge, and a stack of screens on it
+## turntable in the garage, a strip of track down the left, and a stack of screens on it
 ## (title, race setup, customizer, how to play, settings). Back (Esc / B) pops the stack.
 
 signal start_requested(cfg: Dictionary)
@@ -20,6 +20,7 @@ var _stack: Array[Control] = []
 var _t := 0.0
 var _idle_t := 3.0
 var _face_yaw := 0.0
+var _plate: Control
 var _plate_name: Label
 var _plate_blurb: Label
 # Race-setup widgets refreshed when the racer or track changes
@@ -56,50 +57,9 @@ func _ready() -> void:
 # ---------------------------------------------------------------- stage
 
 func _build_stage() -> void:
-	var env := Environment.new()
-	env.background_mode = Environment.BG_SKY
-	var sky := Sky.new()
-	var sm := ProceduralSkyMaterial.new()
-	# A calm dusk so text on the left reads; the kart carries the colour.
-	sm.sky_top_color = Color(0.03, 0.04, 0.08)
-	sm.sky_horizon_color = Color(0.16, 0.15, 0.22)
-	sm.ground_horizon_color = Color(0.16, 0.15, 0.22)
-	sm.ground_bottom_color = Color(0.02, 0.02, 0.04)
-	sky.sky_material = sm
-	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.55, 0.58, 0.75)
-	env.ambient_light_energy = 0.55
-	env.glow_enabled = true
-	env.glow_intensity = 0.6
-	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
-	var we := WorldEnvironment.new()
-	we.environment = env
-	add_child(we)
-	var key := DirectionalLight3D.new()
-	key.rotation_degrees = Vector3(-35, 40, 0)
-	key.light_color = Color(1.0, 0.92, 0.8)
-	key.light_energy = 1.25
-	add_child(key)
-	var rim := OmniLight3D.new()
-	rim.position = Vector3(3.5, 3.0, -3.0)
-	rim.light_color = Color(0.5, 0.6, 1.0)
-	rim.light_energy = 1.4
-	rim.omni_range = 9.0
-	add_child(rim)
-	_pivot = Node3D.new()
-	_pivot.position = Vector3(2.1, 0, 0)
-	add_child(_pivot)
-	var disc := MeshInstance3D.new()
-	var dm := CylinderMesh.new()
-	dm.top_radius = 3.0
-	dm.bottom_radius = 3.2
-	dm.height = 0.3
-	dm.radial_segments = 16
-	disc.mesh = dm
-	disc.material_override = Retro.mat(Color.WHITE, Retro.checker(Color(0.1, 0.1, 0.12), Color(0.9, 0.9, 0.9), 4, 16), Vector3(4, 4, 1), true)
-	disc.position = Vector3(0, -0.15, 0)
-	_pivot.add_child(disc)
+	var garage := Garage.new()
+	add_child(garage)
+	_pivot = garage.turntable
 	var cam := Camera3D.new()
 	cam.fov = 46
 	add_child(cam)
@@ -130,7 +90,8 @@ func _refresh_preview() -> void:
 ## Name plate under the turntable: who is on it.
 func _build_plate() -> void:
 	var card := UI.plate(8)
-	card.position = Vector2(540, 480 - 24 - 58)
+	_plate = card
+	card.resized.connect(func() -> void: card.position = Vector2(620 - card.size.x * 0.5, 480 - 18 - card.size.y))
 	_ui.add_child(card)
 	var v := UI.vbox(0)
 	card.add_child(v)
@@ -177,10 +138,16 @@ func _push(s: Control) -> void:
 		top.visible = false
 	_stack.append(s)
 	_ui.add_child(s)
+	_show_plate()
 	for c in s.get_children():
 		if c is Control:
 			UI.enter(c)
 	_focus_first(s)
+
+
+## The nameplate would poke out from behind the wide screens.
+func _show_plate() -> void:
+	_plate.visible = not (_stack.back() as Control).has_meta("wide")
 
 
 func _pop() -> void:
@@ -190,6 +157,7 @@ func _pop() -> void:
 	s.queue_free()
 	var top := _stack.back() as Control
 	top.visible = true
+	_show_plate()
 	var last = top.get_meta("last_focus", null)
 	if last is Control and is_instance_valid(last):
 		UI.focus(last)
@@ -232,7 +200,7 @@ func _title_screen() -> Control:
 	var tag_row := UI.hbox(0)
 	tag_row.add_child(UI.spacer(0))
 	tag_row.get_child(0).custom_minimum_size.x = 14
-	tag_row.add_child(Tagline.new(332.0))
+	tag_row.add_child(Tagline.new(296.0))
 	col.add_child(tag_row)
 	col.add_child(UI.spacer(6))
 	var items := [["Race", _open_modes], ["Challenges", _open_challenges], ["Customize kart", _open_customize], ["Records", _open_records],
@@ -277,6 +245,7 @@ func _open_settings() -> void:
 	panel.position = Vector2(24, 24)
 	panel.closed.connect(_pop)
 	s.add_child(panel)
+	s.set_meta("wide", true)
 	_push(s)
 
 
@@ -371,6 +340,8 @@ func _setup_screen(mode: String) -> Control:
 	s.add_child(card)
 	var v := UI.vbox(0)
 	card.add_child(v)
+	# Two players need one more row than the card has room for at full height.
+	var rh := 27 if mode == "2p" else 30
 	var title := ""
 	for m: Array in MODES:
 		if m[0] == mode:
@@ -378,9 +349,9 @@ func _setup_screen(mode: String) -> Control:
 	var cfg := {"mode": "race" if mode == "2p" else mode, "players": 2 if mode == "2p" else 1}
 	v.add_child(UI.header(title, "Choose a racer and a track" if mode != "gp" else "Choose a racer and a cup"))
 	v.add_child(UI.spacer(10))
-	v.add_child(_racer_row(30, "P1 racer" if mode == "2p" else "Racer"))
+	v.add_child(_racer_row(rh, "P1 racer" if mode == "2p" else "Racer"))
 	if mode == "2p":
-		v.add_child(_racer_row(30, "P2 racer", true))
+		v.add_child(_racer_row(rh, "P2 racer", true))
 	if mode == "gp":
 		var cups: Array[int] = []
 		var cnames: Array = []
@@ -391,7 +362,7 @@ func _setup_screen(mode: String) -> Control:
 				cnames.append("%s%s" % [GameData.CUPS[i]["name"], "  (%s)" % SaveData.trophy_name(tr) if tr > 0 else ""])
 		if not int(last["cup"]) in cups:
 			last["cup"] = 0
-		var cup_row := UI.Row.new("Cup", 30).set_values(cnames, cups.find(int(last["cup"])))
+		var cup_row := UI.Row.new("Cup", rh).set_values(cnames, cups.find(int(last["cup"])))
 		cup_row.changed.connect(func(i: int) -> void:
 			last["cup"] = cups[i]
 			_show_track(int(GameData.CUPS[cups[i]]["tracks"][0]), "%d races" % GameData.CUPS[cups[i]]["tracks"].size()))
@@ -400,33 +371,33 @@ func _setup_screen(mode: String) -> Control:
 		var tnames: Array = []
 		for t: Dictionary in GameData.TRACKS:
 			tnames.append(t["name"])
-		var track_row := UI.Row.new("Track", 30).set_values(tnames, Settings.track)
+		var track_row := UI.Row.new("Track", rh).set_values(tnames, Settings.track)
 		track_row.changed.connect(func(i: int) -> void:
 			Settings.track = i
 			Settings.save()
 			_refresh_racer_info(mode))
 		v.add_child(track_row)
 	if mode != "tt":
-		var cc_row := UI.Row.new("Class", 30).set_values(Settings.CLASSES, Settings.speed_class)
+		var cc_row := UI.Row.new("Class", rh).set_values(Settings.CLASSES, Settings.speed_class)
 		cc_row.changed.connect(func(i: int) -> void:
 			Settings.speed_class = i
 			Settings.save())
 		v.add_child(cc_row)
 	if mode == "race" or mode == "2p":
-		var laps_row := UI.Row.new("Laps", 30).set_values(["1", "2", "3", "4", "5"], Settings.laps - 1)
+		var laps_row := UI.Row.new("Laps", rh).set_values(["1", "2", "3", "4", "5"], Settings.laps - 1)
 		laps_row.changed.connect(func(i: int) -> void:
 			Settings.laps = i + 1
 			Settings.save())
 		v.add_child(laps_row)
 	if mode in ["race", "2p", "battle"]:
-		var w_row := UI.Row.new("Weather", 30).set_values(Weather.WEATHERS, int(last["weather"]))
+		var w_row := UI.Row.new("Weather", rh).set_values(Weather.WEATHERS, int(last["weather"]))
 		w_row.changed.connect(func(i: int) -> void: last["weather"] = i)
 		v.add_child(w_row)
-		var t_row := UI.Row.new("Time", 30).set_values(Weather.TIMES, int(last["time"]))
+		var t_row := UI.Row.new("Time", rh).set_values(Weather.TIMES, int(last["time"]))
 		t_row.changed.connect(func(i: int) -> void: last["time"] = i)
 		v.add_child(t_row)
 	if mode != "battle" and SaveData.is_unlocked("mirror"):
-		var m_row := UI.Row.new("Mirror", 30).set_values(["Off", "On"], 1 if last["mirror"] else 0)
+		var m_row := UI.Row.new("Mirror", rh).set_values(["Off", "On"], 1 if last["mirror"] else 0)
 		m_row.changed.connect(func(i: int) -> void: last["mirror"] = i == 1)
 		v.add_child(m_row)
 	v.add_child(UI.spacer(10))
@@ -525,6 +496,7 @@ func _refresh_racer_info(mode := "race") -> void:
 func _challenges_screen() -> Control:
 	SaveData.ensure_loaded()
 	var s := _screen()
+	s.set_meta("wide", true)
 	var card := UI.card(18)
 	card.position = Vector2(24, 18)
 	card.custom_minimum_size.x = 806
@@ -582,6 +554,7 @@ func _challenges_screen() -> Control:
 func _records_screen() -> Control:
 	SaveData.ensure_loaded()
 	var s := _screen()
+	s.set_meta("wide", true)
 	var card := UI.card(20)
 	card.position = Vector2(24, 24)
 	card.custom_minimum_size.x = 760
@@ -715,6 +688,7 @@ func _after_custom(sync: Callable) -> void:
 
 func _howto_screen() -> Control:
 	var s := _screen()
+	s.set_meta("wide", true)
 	var card := UI.card(20)
 	card.position = Vector2(24, 24)
 	card.custom_minimum_size.x = 540
@@ -769,28 +743,56 @@ func _howto_screen() -> Control:
 	return s
 
 
-## The front-end backdrop: a slanted dark-blue band down the left with a yellow edge and
-## a checkered strip, the way menus of the era framed their options.
+## The front-end backdrop: the left of the picture turns into a sweeping strip of track,
+## with a red and white kerb along its edge and a slow drift of flag chequers.
 class Band extends Control:
+	var _t := 0.0
+
 	func _ready() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
+	func _process(delta: float) -> void:
+		_t += delta
+		queue_redraw()
+
+	## The kerb's x at a height: one lazy S.
+	func _edge(y: float) -> float:
+		return 398.0 - 26.0 * sin(y / size.y * PI * 1.15 + 0.25) - y * 0.1
+
 	func _draw() -> void:
-		var top := 430.0
-		var bot := 320.0
 		var h := size.y
-		draw_colored_polygon(PackedVector2Array([Vector2(0, 0), Vector2(top, 0), Vector2(bot, h), Vector2(0, h)]), Color(UI.BG, 0.82))
-		# Checkered strip along the edge, then a yellow pinstripe.
-		var cell := 8.0
-		var rows := int(h / cell) + 1
-		for r in rows:
-			var y := r * cell
-			var x := lerpf(top, bot, y / h)
-			for c in 2:
-				var col := UI.TEXT if (r + c) % 2 == 0 else UI.OUTLINE
-				draw_colored_polygon(PackedVector2Array([Vector2(x + c * cell, y), Vector2(x + (c + 1) * cell, y),
-					Vector2(x + (c + 1) * cell - cell * (top - bot) / h, y + cell), Vector2(x + c * cell - cell * (top - bot) / h, y + cell)]), col)
-		draw_line(Vector2(top + 22, 0), Vector2(bot + 22, h), UI.ACCENT, 4.0)
+		const STEPS := 40
+		var line := PackedVector2Array()
+		for i in STEPS + 1:
+			var y := h * i / STEPS
+			line.append(Vector2(_edge(y), y))
+		var body := line.duplicate()
+		body.append(Vector2(-4, h))
+		body.append(Vector2(-4, 0))
+		var cols := PackedColorArray()
+		for p in body:
+			cols.append(Color(0.07, 0.13, 0.46, 0.93).lerp(Color(0.02, 0.04, 0.2, 0.95), p.y / h))
+		draw_polygon(body, cols)
+		# Drifting chequers, just visible.
+		const CELL := 44.0
+		var off := fmod(_t * 9.0, CELL * 2.0)
+		for gx in range(-2, 11):
+			for gy in range(-3, 13):
+				if (gx + gy) % 2 == 0:
+					continue
+				var p := Vector2(gx * CELL + off - gy * 8.0, gy * CELL + off * 0.5)
+				var quad := PackedVector2Array([p, p + Vector2(CELL, 0), p + Vector2(CELL - 8.0, CELL), p + Vector2(-8.0, CELL)])
+				if p.x + CELL > _edge(clampf(p.y, 0.0, h)) - 6.0 or p.x + CELL > _edge(clampf(p.y + CELL, 0.0, h)) - 6.0:
+					continue
+				draw_colored_polygon(quad, Color(0.5, 0.65, 1.0, 0.05))
+		# The kerb.
+		for i in STEPS:
+			var a := line[i]
+			var b := line[i + 1]
+			draw_colored_polygon(PackedVector2Array([a + Vector2(18, 0), b + Vector2(18, 0), b + Vector2(24, 0), a + Vector2(24, 0)]), Color(0, 0, 0, 0.35))
+			draw_colored_polygon(PackedVector2Array([a - Vector2(2, 0), a + Vector2(18, 0), b + Vector2(18, 0), b - Vector2(2, 0)]), UI.OUTLINE)
+			draw_colored_polygon(PackedVector2Array([a, a + Vector2(15, 0), b + Vector2(15, 0), b]), Color("e8321e") if (i / 2) % 2 == 0 else Color("f6f6fa"))
+			draw_colored_polygon(PackedVector2Array([a + Vector2(2, 0), a + Vector2(5, 0), b + Vector2(5, 0), b + Vector2(2, 0)]), Color(1, 1, 1, 0.35))
 
 
 ## Small outline of a track, drawn from its control points (Catmull-Rom).

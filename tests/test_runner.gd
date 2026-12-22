@@ -9,7 +9,7 @@ const TESTS := ["test_track_geometry", "test_mirror_and_hazards", "test_track_fe
 	"test_drift_boost", "test_drift_steering", "test_speed_classes", "test_pixelation_and_units", "test_lap_logic", "test_settings_file", "test_save_and_unlocks", "test_tagline", "test_menu_screens",
 	"test_custom_kart", "test_intro", "test_new_items", "test_split_screen", "test_demo_and_attract",
 	"test_time_trial", "test_battle", "test_grand_prix", "test_shortcut_lanes", "test_challenges",
-	"test_terrain", "test_sound_bank", "test_hit_grace", "test_button_prompts"]
+	"test_terrain", "test_sound_bank", "test_hit_grace", "test_button_prompts", "test_projectile_trails", "test_screens_fit"]
 
 
 ## With no arguments this runs everything. tools/run_tests.sh runs the parts below side
@@ -83,6 +83,37 @@ func test_hit_grace() -> bool:
 	k.grace_time = 0.0
 	check(k.spin_out(), "after that it can")
 	k.free()
+	return true
+
+
+## Every sprite an effect asks for has to be a real one: an unknown name draws nothing.
+func test_projectile_trails() -> bool:
+	for path in ["rocket", "kart", "race", "trap", "podium", "track_features", "track_hazard"]:
+		var src := FileAccess.get_file_as_string("res://scripts/%s.gd" % path)
+		var bad := src.contains("\"flame\"") or src.contains("\"smoke\"")
+		check(not bad, "%s only uses sprites that exist" % path)
+	for kind in ["puff", "fire", "spark"]:
+		check(Fx.texture(kind).get_image().get_used_rect().size.x > 4, "the %s sprite is not blank" % kind)
+	return true
+
+
+## No menu card may run off the 854x480 screen, and the nameplate hides behind wide ones.
+func test_screens_fit() -> bool:
+	var menu := Menu.new()
+	root.add_child(menu)
+	await process_frame
+	for mode: String in ["race", "gp", "tt", "battle", "2p"]:
+		menu._push(menu._setup_screen(mode))
+		await process_frame
+		await process_frame
+		var card := (menu._stack.back() as Control).get_child(0) as Control
+		var r := card.get_global_rect()
+		check(r.position.y >= 0.0 and r.end.y <= 480.0 and r.end.x <= 854.0, "%s setup card fits the screen (bottom at %d)" % [mode, r.end.y])
+		check(menu._plate.visible, "%s setup keeps the nameplate" % mode)
+		menu._pop()
+		await process_frame
+	menu.queue_free()
+	await process_frame
 	return true
 
 
