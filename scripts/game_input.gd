@@ -3,6 +3,36 @@ extends RefCounted
 ## Registers the game's input actions at startup (keyboard + gamepad).
 
 static var _done := false
+## True while the last input came from a gamepad: prompts then show its buttons.
+static var pad_active := false
+const PAD_LABELS := {"item": "B", "nitro": "Y", "Enter": "A", "Esc": "B", "↑": "Stick", "←": "Stick", "↓": "", "→": ""}
+const KEY_LABELS := {"item": "E", "nitro": "Q"}
+
+
+## Feed every input event here (Main does).
+static func note_device(event: InputEvent) -> void:
+	if event is InputEventJoypadButton or (event is InputEventJoypadMotion and absf(event.axis_value) > 0.5):
+		pad_active = true
+	elif event is InputEventKey or event is InputEventMouseButton:
+		pad_active = false
+
+
+## The label for an action or key name on the device in use; "" means show nothing.
+static func prompt(name: String) -> String:
+	if pad_active and PAD_LABELS.has(name):
+		return PAD_LABELS[name]
+	return KEY_LABELS.get(name, name)
+
+
+## Shake the pad of whoever drives this kart.
+static func rumble(k: Object, weak: float, strong: float, dur: float) -> void:
+	if not Settings.rumble or not (k is Kart) or not k.is_player:
+		return
+	var pads := Input.get_connected_joypads()
+	if pads.is_empty() or (k.pad_slot == 0 and not pad_active):
+		return
+	if k.pad_slot < pads.size():
+		Input.start_joy_vibration(pads[k.pad_slot], weak, strong, dur)
 
 
 static func setup() -> void:

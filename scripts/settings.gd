@@ -56,6 +56,7 @@ static var difficulty := 1
 static var chatter := true
 static var announcer := 0
 static var shake := true
+static var rumble := true
 static var fullscreen := false
 static var classic_480p := true
 ## Pixelation filter strength, 0-100. 50 is the game's standard look (288p pixels,
@@ -90,6 +91,7 @@ static func load_file() -> void:
 	chatter = cfg.get_value("race", "chatter", chatter)
 	announcer = clampi(cfg.get_value("audio", "announcer", announcer), 0, ANNOUNCERS.size() - 1)
 	shake = cfg.get_value("race", "shake", shake)
+	rumble = cfg.get_value("race", "rumble", rumble)
 	fullscreen = cfg.get_value("display", "fullscreen", fullscreen)
 	classic_480p = cfg.get_value("display", "classic_480p", classic_480p)
 	if cfg.has_section_key("display", "pixelation"):
@@ -116,6 +118,7 @@ static func save() -> void:
 	cfg.set_value("race", "chatter", chatter)
 	cfg.set_value("audio", "announcer", announcer)
 	cfg.set_value("race", "shake", shake)
+	cfg.set_value("race", "rumble", rumble)
 	cfg.set_value("display", "fullscreen", fullscreen)
 	cfg.set_value("display", "classic_480p", classic_480p)
 	cfg.set_value("display", "pixelation", pixelation)

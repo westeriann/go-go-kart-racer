@@ -5,33 +5,94 @@ var passed := 0
 var failed := 0
 
 
+const TESTS := ["test_track_geometry", "test_mirror_and_hazards", "test_track_features", "test_announcer", "test_item_weights", "test_characters",
+	"test_drift_boost", "test_drift_steering", "test_speed_classes", "test_pixelation_and_units", "test_lap_logic", "test_settings_file", "test_save_and_unlocks", "test_tagline", "test_menu_screens",
+	"test_custom_kart", "test_intro", "test_new_items", "test_split_screen", "test_demo_and_attract",
+	"test_time_trial", "test_battle", "test_grand_prix", "test_shortcut_lanes", "test_challenges",
+	"test_terrain", "test_sound_bank", "test_hit_grace", "test_button_prompts"]
+
+
+## With no arguments this runs everything. tools/run_tests.sh runs the parts below side
+## by side: "-- unit 0 3" is every third test, "-- ai 1" the 100cc races, "-- ai 3" 200cc.
 func _initialize() -> void:
 	GameInput.setup()
-	# Never read or write the player's real settings file.
-	Settings.path = "user://test_settings.cfg"
+	var args := OS.get_cmdline_user_args()
+	var tag := "_".join(args)
+	# Never read or write the player's real settings file or memory card, and give every
+	# part its own copy so they can run at the same time.
+	Settings.path = "user://test_settings%s.cfg" % tag
 	Settings._loaded = true
-	# Nor the player's memory card.
-	SaveData.path = "user://test_memcard.cfg"
+	SaveData.path = "user://test_memcard%s.cfg" % tag
 	SaveData.reset()
 	await process_frame
-	for t: String in ["test_track_geometry", "test_mirror_and_hazards", "test_track_features", "test_announcer", "test_item_weights", "test_characters",
-			"test_drift_boost", "test_drift_steering", "test_speed_classes", "test_pixelation_and_units", "test_lap_logic", "test_settings_file", "test_save_and_unlocks", "test_tagline", "test_menu_screens",
-			"test_custom_kart", "test_intro", "test_new_items", "test_split_screen", "test_demo_and_attract",
-			"test_time_trial", "test_battle", "test_grand_prix", "test_shortcut_lanes", "test_challenges"]:
-		if await call(t) != true:
-			failed += 1
-			push_error("FAIL %s: did not finish" % t)
-	for ti in GameData.TRACKS.size():
-		if await test_ai_race(ti) != true:
-			failed += 1
-			push_error("FAIL ai race %d did not finish" % ti)
+	var part := args[0] if args.size() > 0 else "all"
+	if part in ["all", "unit"]:
+		for i in TESTS.size():
+			if part == "unit" and i % int(args[2]) != int(args[1]):
+				continue
+			if await call(TESTS[i]) != true:
+				failed += 1
+				push_error("FAIL %s: did not finish" % TESTS[i])
 	# The fastest class has to stay drivable for the AI too.
-	for ti in GameData.TRACKS.size():
-		if await test_ai_race(ti, 3) != true:
-			failed += 1
-			push_error("FAIL 200cc ai race %d did not finish" % ti)
+	for cc in ([1, 3] if part == "all" else ([int(args[1])] if part == "ai" else [])):
+		for ti in GameData.TRACKS.size():
+			if await test_ai_race(ti, cc) != true:
+				failed += 1
+				push_error("FAIL ai race %d (class %d) did not finish" % [ti, cc])
 	print("Results: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
+
+
+func test_terrain() -> bool:
+	for ti in GameData.TRACKS.size():
+		var tr := Track.new()
+		root.add_child(tr)
+		tr.build(GameData.TRACKS[ti], ti % 2 == 1)
+		var over := 0
+		var worst := 0.0
+		for i in 160:
+			var o := tr.length * i / 160.0
+			for lat: float in [-Track.EDGE, 0.0, Track.EDGE]:
+				var p := tr.point_at(o) + tr.right_at(o) * lat
+				if tr.ground_y(p) > p.y - 0.15:
+					over += 1
+					worst = maxf(worst, tr.ground_y(p) - p.y)
+		check(over == 0, "%s: the land never pokes through the road (%d spots, %.2f m)" % [tr.data["name"], over, worst])
+		tr.free()
+	return true
+
+
+func test_sound_bank() -> bool:
+	var names: Array = []
+	for f in ResourceLoader.list_directory("res://audio/sfx"):
+		names.append(f.get_basename())
+	for want: String in ["land", "nitro", "pass", "boost", "bump", "select", "confirm", "firework"]:
+		check(names.any(func(n: String) -> bool: return n.begins_with(want)), "sound exists: %s" % want)
+	check(ResourceLoader.list_directory("res://audio/music").size() == 9, "nine tunes are packed")
+	return true
+
+
+func test_hit_grace() -> bool:
+	var k := Kart.new()
+	k.setup(GameData.RACERS[0], false)
+	root.add_child(k)
+	check(k.spin_out(), "a hit spins a kart out")
+	check(not k.spin_out(), "a spinning kart cannot be hit again")
+	k.spin_time = 0.0
+	check(not k.spin_out(), "nor can one that has only just recovered")
+	k.grace_time = 0.0
+	check(k.spin_out(), "after that it can")
+	k.free()
+	return true
+
+
+func test_button_prompts() -> bool:
+	var pad := InputEventJoypadButton.new()
+	GameInput.note_device(pad)
+	check(GameInput.prompt("item") == "B" and GameInput.prompt("Esc") == "B", "prompts show gamepad buttons after a gamepad press")
+	GameInput.note_device(InputEventKey.new())
+	check(GameInput.prompt("item") == "E" and GameInput.prompt("Esc") == "Esc", "and keys after a key press")
+	return true
 
 
 func check(cond: bool, label: String) -> void:

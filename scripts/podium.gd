@@ -60,6 +60,9 @@ func setup(r: Race, ordered: Array) -> void:
 	_place_camera(0.0)
 	Sfx.set_value("engine_on", false)
 	Sfx.set_value("music_style", 3)
+	Sfx.set_value("music_rate", 1.0)
+	Sfx.set_value("boost_level", 0.0)
+	Sfx.set_value("skid_level", 0.0)
 	Sfx.play("drumroll", 22)
 	Sfx.play("cheer")
 	if hud:

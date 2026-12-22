@@ -142,7 +142,8 @@ static func spacer(h := 8) -> Control:
 
 ## A button glyph: white key with a hard outline, like the prompts in old console menus.
 static func keycap(s: String) -> PanelContainer:
-	var p := PanelContainer.new()
+	var p := KeyCap.new()
+	p.key = s
 	var sb := box(TEXT, 5, OUTLINE, 2)
 	sb.shadow_color = Color(0, 0, 0, 0.6)
 	sb.shadow_size = 1
@@ -153,6 +154,7 @@ static func keycap(s: String) -> PanelContainer:
 	sb.content_margin_bottom = 1
 	p.add_theme_stylebox_override("panel", sb)
 	var l := text(s, 12, OUTLINE, 500, false)
+	p.label = l
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	# Arrow glyphs come from the display face, which draws them full size.
 	if s in ["↑", "↓", "‹", "›", "←", "→"]:
@@ -163,6 +165,22 @@ static func keycap(s: String) -> PanelContainer:
 	p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return p
+
+
+## A keycap whose label follows the device in use. Fixed ones (the How to play table) don't.
+class KeyCap extends PanelContainer:
+	var key := ""
+	var label: Label
+	var fixed := false
+
+	func _process(_d: float) -> void:
+		if fixed:
+			return
+		var want := GameInput.prompt(key)
+		visible = want != ""
+		if label.text != want and want != "":
+			label.text = want
+			label.label_settings.font = UI.font(600 if want in ["↑", "↓", "←", "→"] else 500)
 
 
 ## A row of [keycap] label pairs, for footers.

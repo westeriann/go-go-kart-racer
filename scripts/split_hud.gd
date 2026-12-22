@@ -16,6 +16,7 @@ var _ink: Hud.InkBlots
 var _words: Control
 var _center_word: WackyText
 var _last_flash := ""
+var _flash_word: WackyText
 var _last_flash_t := 0
 
 
@@ -98,7 +99,7 @@ func center(text: String, c: Color) -> void:
 		_center_word.queue_free()
 	_center_word = WackyText.new()
 	_words.add_child(_center_word)
-	_center_word.setup(text, c, 40, Vector2(427, 100), 1.0, WackyText.Style.SLAM, text.length() > 4)
+	_center_word.setup(text, c, 40, Vector2(427, 84), 1.0, WackyText.Style.SLAM, text.length() > 4)
 
 
 ## Smaller callouts from the kart (drift boosts, hits).
@@ -108,7 +109,11 @@ func flash(text: String, c: Color) -> void:
 		return
 	_last_flash = text
 	_last_flash_t = now
+	# One callout at a time: the last one makes way.
+	if is_instance_valid(_flash_word):
+		_flash_word.queue_free()
 	var w := WackyText.new()
+	_flash_word = w
 	w.blips = false
 	_words.add_child(w)
-	w.setup(text, c, 22, Vector2(427, 160), 0.9, -1, false)
+	w.setup(text, c, 22, Vector2(427, 74), 0.9, -1, false)

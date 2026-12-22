@@ -48,6 +48,7 @@ func _init() -> void:
 		Settings.announcer = i
 		Voice.say("ready", true))
 	_option(right, "Camera shake", ONOFF, int(Settings.shake), func(i: int) -> void: Settings.shake = i == 1)
+	_option(right, "Vibration", ONOFF, int(Settings.rumble), func(i: int) -> void: Settings.rumble = i == 1)
 	_option(right, "Units", ["Metric", "Imperial"], Settings.units, func(i: int) -> void: Settings.units = i)
 
 	v.add_child(UI.spacer(20))

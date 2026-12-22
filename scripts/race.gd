@@ -69,6 +69,8 @@ var _demo_cam_t := 0.0
 var _hazard_cd := {}
 ## Keeps the announcer's 'target destroyed' from repeating every hit.
 var _voice_cd := 0.0
+var skids: SkidMarks
+var _bubble_free_at := 0
 
 
 func setup(t_index: int, r_index: int, options := {}) -> void:
@@ -132,7 +134,10 @@ func setup(t_index: int, r_index: int, options := {}) -> void:
 			player.popup.connect(hud.popup)
 	if mode == "demo":
 		add_child(DemoBanner.new())
+	skids = SkidMarks.new()
+	_add(skids)
 	Sfx.set_value("music_style", int(td["music"]))
+	Sfx.set_value("music_rate", 1.0)
 	Sfx.set_value("engine_on", true)
 	var no_intro := bool(opts.get("skip_intro", false)) or humans.size() == 2 or mode in ["tt", "battle", "demo"]
 	if bool(opts.get("skip_countdown", false)) or mode == "demo":
@@ -154,16 +159,8 @@ func _add(n: Node) -> void:
 func _build_env(d: Dictionary) -> Environment:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
-	var sky := Sky.new()
-	var sm := ProceduralSkyMaterial.new()
-	sm.sky_top_color = d["sky_top"]
-	sm.sky_horizon_color = d["sky_horizon"]
-	sm.ground_horizon_color = d["sky_horizon"]
-	sm.ground_bottom_color = d["ground_bottom"]
-	sm.sky_curve = 0.12
-	sm.sun_angle_max = 20.0
-	sky.sky_material = sm
-	env.sky = sky
+	env.sky = PaintedSky.make(d)
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = d["ambient"]
 	env.ambient_light_energy = d["ambient_energy"]
@@ -174,8 +171,8 @@ func _build_env(d: Dictionary) -> Environment:
 	env.fog_sky_affect = 0.15
 	env.glow_enabled = true
 	env.glow_intensity = 0.9
-	env.glow_bloom = 0.12
-	env.glow_hdr_threshold = 0.85
+	env.glow_bloom = 0.04
+	env.glow_hdr_threshold = 1.0
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
 	env.adjustment_enabled = true
 	env.adjustment_saturation = 1.18
@@ -249,6 +246,7 @@ func _spawn_karts(r_index: int, r2_index: int) -> void:
 			if hi == 0:
 				player = k
 			humans.append(k)
+			k.pad_slot = humans.size() - 1
 			drivers[k] = AIDriver.new(k, track, 999 + hi, 1.0) if autopilot else null
 		else:
 			var pace := Settings.ai_pace()
@@ -343,7 +341,29 @@ func _physics_process(delta: float) -> void:
 				_race_step(delta)
 	if player:
 		var p := player
-		Sfx.set_value("engine_rpm", clampf(absf(p.speed) / p.max_speed, 0.0, 1.5) + (0.15 if p.boost_time > 0.0 else 0.0))
+		var revs := clampf(absf(p.speed) / p.max_speed, 0.0, 1.5) + (0.15 if p.boost_time > 0.0 else 0.0)
+		# On the grid, blip the throttle.
+		if state == "countdown" and p.stall_time <= 0.0:
+			revs = 0.12 + (0.5 + sin(timer * 22.0) * 0.06 if Input.is_action_pressed(_act(0, "accelerate")) else 0.0)
+		elif p.airborne():
+			revs += 0.18
+		Sfx.set_value("engine_rpm", revs)
+		Sfx.set_value("boost_level", 1.0 if p.boost_time > 0.0 and state == "racing" else 0.0)
+		Sfx.set_value("skid_level", 1.0 if p.drifting and p.is_on_floor() and p.dust.a <= 0.0 else 0.0)
+	_view_effects()
+
+
+## Skid marks, and rivals that would fill the camera step aside.
+func _view_effects() -> void:
+	for k in karts:
+		var sliding := (k.drifting or k.spin_time > 0.0) and k.is_on_floor() and k.dust.a <= 0.0 and absf(k.speed) > 6.0
+		var n := k.get_floor_normal() if sliding else Vector3.UP
+		for w in k.body.wheels.size():
+			var spec: Array = k.body.wheels[w]
+			if spec[1] < 0.0:
+				continue
+			skids.track(k.wheels[w], sliding, k.visual.global_transform * Vector3(spec[0], 0.0, spec[1]) if sliding else Vector3.ZERO, n)
+		k.hidden_from_camera = cameras.size() == 1 and k != player and cameras[0].current and cameras[0].global_position.distance_squared_to(k.global_position + Vector3.UP) < 18.0
 
 
 ## Input action for human `i`: shared actions alone, p1_/p2_ ones in split-screen.
@@ -477,7 +497,10 @@ func _player_input(k: Kart) -> void:
 	var i := maxi(0, humans.find(k))
 	k.in_throttle = Input.get_action_strength(_act(i, "accelerate"))
 	k.in_brake = Input.get_action_strength(_act(i, "brake"))
-	k.in_steer = Input.get_axis(_act(i, "steer_left"), _act(i, "steer_right"))
+	# Ease the wheel over instead of snapping it: a tap is a nudge, a hold is full lock.
+	var want := Input.get_axis(_act(i, "steer_left"), _act(i, "steer_right"))
+	var rate := 13.0 if want == 0.0 or signf(want) != signf(k.in_steer) else 7.5
+	k.in_steer = move_toward(k.in_steer, want, rate * get_physics_process_delta_time())
 	k.in_drift = Input.is_action_pressed(_act(i, "drift"))
 	k.in_nitro = Input.is_action_pressed(_act(i, "nitro"))
 	if Input.is_action_just_pressed(_act(i, "item")):
@@ -545,6 +568,7 @@ func _on_lap(k: Kart) -> void:
 	elif k in humans:
 		if k.raw_lap == laps:
 			Sfx.play("final")
+			Sfx.set_value("music_rate", 1.09)
 			_voice("final_round")
 			_announce(k, "FINAL LAP!", Color(1, 0.4, 0.3))
 		else:
@@ -573,6 +597,7 @@ func _update_surface(k: Kart) -> void:
 			"ice": k.say("SLIPPERY!", Color(0.6, 0.9, 1.0))
 			"caramel", "mud": k.say("STICKY!", Color(0.9, 0.6, 0.3))
 	k.set_meta("surface", kind)
+	k.dust = _dust_color(kind, on_road)
 	k.push = track.conveyor_push(k.track_offset, k.lateral) if k.is_on_floor() else 0.0
 	_bumpers_and_rings(k)
 	if k.pad_cooldown <= 0.0 and k.is_on_floor():
@@ -584,6 +609,19 @@ func _update_surface(k: Kart) -> void:
 				if k in humans:
 					Sfx.play("boost")
 					k.say("BOOST PAD!", Color(1, 0.6, 0.1))
+
+
+## What the tyres throw up here; transparent on hard road.
+func _dust_color(kind: String, on_road: bool) -> Color:
+	match kind:
+		"sand": return Color(0.95, 0.82, 0.56, 0.75)
+		"mud", "dirt": return Color(0.5, 0.36, 0.24, 0.75)
+		"caramel": return Color(0.85, 0.55, 0.25, 0.75)
+		"ice": return Color(0.88, 0.96, 1.0, 0.7)
+	var td := track.data
+	if String(td["theme"]) == "snow":
+		return Color(0.95, 0.97, 1.0, 0.75)
+	return Color(0, 0, 0, 0) if on_road or kind != "" else Color(Color(td["grass"]).lerp(Color(td["ground"]), 0.35).lightened(0.12), 0.7)
 
 
 ## Candy Canyon gumdrops bounce karts away; Neon Overdrive arches give a boost.
@@ -858,7 +896,9 @@ func _kart_interactions(delta: float) -> void:
 					lighter.look_at_kart(heavier, 0.6)
 					if a in humans or b in humans:
 						Sfx.play("bump")
+						Fx.burst(self, (a.global_position + b.global_position) * 0.5 + Vector3.UP * 0.5, "spark", Color(1.0, 0.9, 0.6), 8, 5.0, 0.4, 0.3)
 						for h in [a, b]:
+							GameInput.rumble(h, 0.4, 0.2, 0.12)
 							var cam := camera_for(h)
 							if cam:
 								cam.add_trauma(0.25)
@@ -920,6 +960,9 @@ func _update_hazards(delta: float) -> void:
 ## Comet blast: everyone near the target spins too.
 func _blast(at: Vector3, r: float, already: Kart, attacker: Kart) -> void:
 	Sfx.play("callout_big", 3)
+	Sfx.play("firework")
+	Fx.burst(self, at + Vector3.UP, "fire", Color(0.6, 0.75, 1.0), 30, 14.0, 2.2, 0.6)
+	Fx.burst(self, at + Vector3.UP, "puff", Color(0.85, 0.88, 1.0, 0.8), 20, 9.0, 1.8, 0.9)
 	for k in karts:
 		if k != already and k != attacker and k.global_position.distance_to(at) < r:
 			_hit(k, attacker)
@@ -952,7 +995,15 @@ func _track_hazards(delta: float) -> void:
 
 
 func _hit(k: Kart, attacker: Kart) -> void:
+	# Still spinning or just recovered: nothing lands, and nothing is announced.
+	if k.grace_time > 0.0:
+		return
 	if k.spin_out():
+		if _near_human(k):
+			Fx.burst(self, k.global_position + Vector3.UP * 0.8, "spark", Color(1.0, 0.85, 0.4), 16, 9.0, 0.7, 0.5)
+			Fx.burst(self, k.global_position + Vector3.UP * 0.6, "puff", Color(0.95, 0.93, 0.9, 0.8), 12, 5.0, 1.0, 0.7)
+		if k in humans:
+			GameInput.rumble(k, 0.8, 1.0, 0.4)
 		if attacker and attacker != k:
 			attacker.look_at_kart(k, 1.0)
 			attacker.react("taunt", 0.8)
@@ -1082,7 +1133,7 @@ func _show_results() -> void:
 		for k: Kart in rest:
 			# Estimate a finish time for racers still on track.
 			var remaining: float = laps * track.length - k.total_progress
-			k.finish_time = race_time + maxf(0.0, remaining) / 24.0
+			k.finish_time = race_time + maxf(0.0, remaining) / (24.0 * cc_mult)
 			ordered.append(k)
 	result_order.clear()
 	for k: Kart in ordered:
@@ -1259,7 +1310,10 @@ func _on_spoke(k: Kart, text: String, kind: String) -> void:
 	var d := INF
 	for h in humans:
 		d = minf(d, k.global_position.distance_to(h.global_position))
-	if d < 60.0:
+	# One rival talks at a time, close enough to read, so balloons never pile up.
+	var now := Time.get_ticks_msec()
+	if d < 32.0 and now > _bubble_free_at:
+		_bubble_free_at = now + 1900
 		k.show_bubble(text)
-	if d < 35.0:
+	if d < 32.0:
 		Sfx.chatter(pitch, mood, 0.09 * (1.0 - d / 40.0))

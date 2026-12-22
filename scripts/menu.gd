@@ -47,6 +47,9 @@ func _ready() -> void:
 	_build_plate()
 	_push(_title_screen())
 	Sfx.set_value("music_style", 0)
+	Sfx.set_value("music_rate", 1.0)
+	Sfx.set_value("boost_level", 0.0)
+	Sfx.set_value("skid_level", 0.0)
 	Sfx.set_value("engine_on", false)
 
 
@@ -738,7 +741,9 @@ func _howto_screen() -> Control:
 		for k in [1, 2]:
 			var keys := UI.hbox(4)
 			for cap: String in String(r[k]).split(" "):
-				keys.add_child(UI.keycap(cap))
+				var kc := UI.keycap(cap)
+				kc.fixed = true
+				keys.add_child(kc)
 			grid.add_child(keys)
 	v.add_child(UI.spacer(12))
 	v.add_child(UI.section("Tips"))

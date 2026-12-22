@@ -8,6 +8,8 @@ signal action(name: String)
 
 ## Callouts that get the full treatment: rainbow letters and the big sound.
 const BIG_CALLOUTS := ["TURBO START!", "ULTRA DRIFT!", "TRICK! +NITRO", "HIT!", "WIPEOUT!", "BIG AIR!"]
+## Things that happen all the time: at most one every few seconds.
+const MINOR_CALLOUTS := ["NEAR MISS!", "SLIPSTREAM!", "BIG AIR!", "SLIPPERY!", "STICKY!"]
 const M := 16.0   # screen margin
 
 var race: Race
@@ -46,6 +48,8 @@ var lap_title: Label
 var time_title: Label
 var ink: InkBlots
 var split := false
+var speed_lines: SpeedLines
+var _minor_free_at := 0
 
 
 # ---------------------------------------------------------------- widgets
@@ -170,6 +174,10 @@ func _ready() -> void:
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
+	speed_lines = SpeedLines.new()
+	speed_lines.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	speed_lines.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(speed_lines)
 	_build_lap_card()
 	_build_place_card()
 	_build_item_slot()
@@ -262,7 +270,7 @@ func _build_item_slot() -> void:
 	item_hint.alignment = BoxContainer.ALIGNMENT_CENTER
 	item_name = UI.text("", 13, UI.TEXT, 600)
 	item_hint.add_child(item_name)
-	item_hint.add_child(UI.keycap("E"))
+	item_hint.add_child(UI.keycap("item"))
 	item_hint.visible = false
 	root.add_child(item_hint)
 	_widgets.append(item_hint)
@@ -301,7 +309,7 @@ func _build_speed_card() -> void:
 	v.add_child(UI.spacer(6))
 	var nl := UI.hbox(6)
 	nl.add_child(UI.text("NITRO", 12, UI.ACCENT, 600))
-	nl.add_child(UI.keycap("Q"))
+	nl.add_child(UI.keycap("nitro"))
 	v.add_child(nl)
 
 
@@ -395,6 +403,9 @@ func _process(delta: float) -> void:
 	var p := race.player
 	if portrait_rig and p.rig:
 		portrait_rig.mirror(p.rig)
+		# Glances stay small here, or the frame shows the back of the head.
+		portrait_rig.look_yaw = clampf(portrait_rig.look_yaw, -0.4, 0.4)
+		portrait_rig.steer *= 0.5
 		portrait_rig.animate(delta)
 	if _speech_t > 0.0:
 		_speech_t -= delta
@@ -408,6 +419,7 @@ func _process(delta: float) -> void:
 		time_label.text = fmt_time(race.race_time)
 	if not split:
 		ink.strength = clampf(p.ink_time / 1.2, 0.0, 1.0)
+		speed_lines.strength = move_toward(speed_lines.strength, 1.0 if p.boost_time > 0.0 and race.state == "racing" else 0.0, delta * 5.0)
 	if p.place != _last_place:
 		_last_place = p.place
 		place_label.text = str(p.place)
@@ -487,7 +499,7 @@ func show_center(text: String, c: Color) -> void:
 		_:
 			if text.begins_with("LAP"):
 				style = WackyText.Style.SPIN
-	_center_word = wacky(text, c, size, Vector2(427, 205), 0.85, style, rainbow)
+	_center_word = wacky(text, c, size, Vector2(427, 172), 0.85, style, rainbow)
 	_center_word.blips = text.length() > 2
 
 
@@ -496,18 +508,25 @@ func popup(text: String, c: Color) -> void:
 	var now := Time.get_ticks_msec()
 	if text == _last_popup and now - _last_popup_t < 700:
 		return
+	var big := text in BIG_CALLOUTS
+	# Everyday callouts wait their turn; the ones you earned always show.
+	if text in MINOR_CALLOUTS and now < _minor_free_at:
+		return
+	_minor_free_at = now + 2600
 	_last_popup = text
 	_last_popup_t = now
-	var big := text in BIG_CALLOUTS
-	# Older callouts get shoved upward out of the way.
-	var alive: Array[WackyText] = []
+	# One word at a time: the last one blows apart to make room.
 	for old in _popup_words:
 		if is_instance_valid(old):
-			old.position.y -= 38.0
-			alive.append(old)
-	_popup_words = alive
-	var w := wacky(text, c, 36 if big else 28, Vector2(427 + randf_range(-30, 30), 312), 1.05 if big else 0.85, -1, big)
-	w.drift = Vector2(0, -22)
+			old.explode()
+	_popup_words.clear()
+	# In the sky above the horizon, so the kart and the road ahead stay clear. While a
+	# big centre word is up, the callout tucks in below it.
+	var y := 142.0
+	if is_instance_valid(_center_word):
+		y = 236.0
+	var w := wacky(text, c, 42 if big else 28, Vector2(427 + randf_range(-20, 20), y), 1.05 if big else 0.85, -1, big)
+	w.drift = Vector2(0, -10)
 	_popup_words.append(w)
 	var variant := absi(text.hash()) % 20
 	Sfx.play("callout_big" if big else "callout", variant)
@@ -848,12 +867,28 @@ class InkBlots extends Control:
 	func _draw() -> void:
 		if strength <= 0.0:
 			return
-		var c := Color(0.08, 0.06, 0.14, 0.92)
+		# Splats: a lumpy outline with spikes, drips that run as it fades, and loose drops.
+		var c := Color(0.07, 0.05, 0.13, 0.94)
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 5
+		var run := 1.0 - strength
 		for s: Array in SPOTS:
-			var p := Vector2(size.x * float(s[0]), size.y * float(s[1]) + (1.0 - strength) * 60.0)
-			var r: float = float(s[2]) * strength
-			draw_circle(p, r, c)
-			for i in 7:
-				var a := TAU * i / 7.0 + float(s[0]) * 9.0
-				draw_circle(p + Vector2(cos(a), sin(a)) * r * 0.95, r * 0.28, c)
-			draw_rect(Rect2(p + Vector2(-r * 0.15, 0), Vector2(r * 0.3, r * 1.3)), c)
+			var p := Vector2(size.x * float(s[0]), size.y * float(s[1]) + run * 34.0)
+			var r: float = float(s[2]) * sqrt(strength) * minf(1.0, size.y / 480.0)
+			var edge := PackedVector2Array()
+			for i in 30:
+				var a := TAU * i / 30.0
+				var spike := rng.randf_range(1.15, 1.5) if i % 4 == 0 else rng.randf_range(0.78, 0.92)
+				edge.append(p + Vector2(cos(a), sin(a)) * r * spike)
+			draw_colored_polygon(edge, c)
+			for i in 4:
+				var x := r * rng.randf_range(-0.6, 0.6)
+				var l := r * (rng.randf_range(0.5, 1.0) + run * 1.6)
+				var w := r * rng.randf_range(0.05, 0.1)
+				draw_colored_polygon(PackedVector2Array([p + Vector2(x - w * 1.6, r * 0.5), p + Vector2(x + w * 1.6, r * 0.5), p + Vector2(x + w, r * 0.5 + l), p + Vector2(x - w, r * 0.5 + l)]), c)
+				draw_circle(p + Vector2(x, r * 0.5 + l), w * 1.5, c)
+			for i in 6:
+				var a := rng.randf() * TAU
+				draw_circle(p + Vector2(cos(a), sin(a)) * r * rng.randf_range(1.5, 2.1), r * rng.randf_range(0.04, 0.12), c)
+			# A wet highlight.
+			draw_arc(p, r * 0.6, 3.5, 4.4, 8, Color(1, 1, 1, 0.22 * strength), r * 0.07)

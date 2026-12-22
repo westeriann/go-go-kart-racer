@@ -1,74 +1,47 @@
-# Renders screenshots of the cast, every menu screen, the intro, both tracks mid-race,
-# the pause menu and the podium into shots/. Fixed fps keeps the timings exact:
-# godot --path . --rendering-driver opengl3 --fixed-fps 60 --script res://tests/capture.gd
+# Renders screenshots into shots/. Pick parts so several can run side by side:
+# godot --path . --rendering-driver opengl3 --fixed-fps 60 --script res://tests/capture.gd -- cast menus
+# Parts: cast, menus, setup, modes, podium, and track0 to track5. No part runs them all.
 extends SceneTree
+
+## Real seconds before giving up, so a broken script can never hang the run.
+const LIMIT := 100.0
+const PARTS := ["cast", "menus", "setup", "modes", "podium", "track0", "track1", "track2", "track3", "track4", "track5"]
+
+
+func _process(_delta: float) -> bool:
+	if Time.get_ticks_msec() > LIMIT * 1000.0:
+		printerr("capture timed out")
+		return true
+	return false
 
 
 func _initialize() -> void:
 	GameInput.setup()
+	Settings._loaded = true
+	Settings.path = "user://shot_settings.cfg"
+	SaveData.path = "user://shot_memcard_%d.cfg" % OS.get_process_id()
+	SaveData.reset()
+	Settings.apply()
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://shots"))
 	await process_frame
-	await _lineup()
-	var menu := Menu.new()
-	root.add_child(menu)
-	await _wait(50)
-	_shot("menu_title")
-	for screen: Array in [["race", menu._open_race], ["howto", menu._open_howto], ["settings", menu._open_settings]]:
-		screen[1].call()
-		await _wait(40)
-		_shot("menu_%s" % screen[0])
-		menu._pop()
-		await _wait(5)
-	# Show a custom paint job without saving it.
-	Settings.paint = 6
-	Settings.trim = 3
-	Settings.number = 42
-	menu._refresh_preview()
-	menu._open_customize()
-	await _wait(40)
-	_shot("menu_customize")
-	menu.free()
-	for ti in GameData.TRACKS.size():
-		var race := Race.new()
-		root.add_child(race)
-		race.setup(ti, ti, {"laps": 3, "autopilot": true, "seed": 3})
-		await _wait(90)
-		_shot("intro%d_a_fly" % ti)
-		await _wait(150)
-		_shot("intro%d_b_rival" % ti)
-		await _wait(int((race.intro.shots.back()[1] + 0.8) * 60.0) - 240)
-		_shot("intro%d_c_you" % ti)
-		while race.intro != null:
-			await process_frame
-		await _wait(100)
-		_shot("track%d_countdown" % ti)
-		await _wait(60 * 9)
-		_shot("track%d_race_a" % ti)
-		race.player.react("taunt")
-		race.player.say("ULTRA DRIFT!", Kart.TIER_COLORS[2])
-		race.hud.show_center("FINAL LAP!", Color(1, 0.4, 0.3))
-		await _wait(14)
-		_shot("track%d_race_b" % ti)
-		race._set_paused(true)
-		await _wait(30)
-		_shot("track%d_pause" % ti)
-		race._set_paused(false)
-		# Victory ceremony. On the night track, pretend the player won.
-		if ti == 1:
-			race.player.finished = true
-			race.player.finish_time = race.race_time
-			race.finish_order.append(race.player)
-		race._show_results()
-		# Frames to wait before each shot (60 per second): 1.0 s, 2.9 s, 5.8 s, 8.7 s.
-		for stamp: Array in [[60, "a_swoop"], [115, "b_third"], [175, "c_winner"], [170, "d_results"]]:
-			await _wait(stamp[0])
-			_shot("podium%d_%s" % [ti, stamp[1]])
-		race.free()
+	var parts: Array = Array(OS.get_cmdline_user_args())
+	if parts.is_empty():
+		parts = PARTS
+	for p: String in parts:
+		if p.begins_with("track"):
+			await _track(int(p.trim_prefix("track")))
+		elif p in PARTS:
+			await call("_" + p)
+		else:
+			printerr("unknown part ", p)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(SaveData.path))
 	quit(0)
 
 
-## All eight racers facing the camera, each showing a different mood.
-func _lineup() -> void:
+# ---------------------------------------------------------------- parts
+
+## Every racer in their kart: the front row, then the back row, each in a different mood.
+func _cast() -> void:
 	var stage := Node3D.new()
 	stage.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	root.add_child(stage)
@@ -84,36 +57,145 @@ func _lineup() -> void:
 	var sun := DirectionalLight3D.new()
 	stage.add_child(sun)
 	sun.look_at_from_position(Vector3(4, 8, -8), Vector3.ZERO, Vector3.UP)
-	var moods := ["idle", "happy", "angry", "excited", "dizzy", "sad", "cheer", "happy"]
+	var moods := ["idle", "happy", "angry", "excited", "dizzy", "sad", "cheer"]
 	var karts: Array[Kart] = []
 	for i in GameData.RACERS.size():
 		var k := Kart.new()
-		k.setup(GameData.RACERS[i], false)
+		var d: Dictionary = GameData.RACERS[i].duplicate()
+		d["number"] = i + 1
+		k.setup(d, false)
 		stage.add_child(k)
 		k.set_physics_process(false)
-		var row := i / 4
-		k.position = Vector3((i % 4 - 1.5) * 3.4, 0, row * 4.2)
-		k.rotation.y = 0.0  # karts face -Z, toward the camera
-		k.rig.emote(moods[i], 99.0)
+		k.position = Vector3((i % 4 - 1.5) * 3.4, 0, (i / 4) * 4.4)
+		k.rig.emote(moods[i % moods.size()], 99.0)
 		karts.append(k)
 	var cam := Camera3D.new()
-	cam.fov = 40
 	stage.add_child(cam)
-	cam.look_at_from_position(Vector3(0, 5.5, -13.5), Vector3(0, 0.8, 2.0), Vector3.UP)
 	cam.current = true
-	for f in 50:
-		for k in karts:
-			k.rig.animate(1.0 / 60.0)
-		await process_frame
-	_shot("lineup")
-	var close := Camera3D.new()
-	close.fov = 30
-	stage.add_child(close)
-	close.look_at_from_position(Vector3(-3.0, 2.6, -6.5), Vector3(-3.4, 1.4, 0), Vector3.UP)
-	close.current = true
-	await _wait(3)
-	_shot("closeup")
+	# [name, camera position, look at, fov]
+	var views := [["cast_front", Vector3(0, 7.0, -14.0), Vector3(0, 0.6, 3.4), 42.0],
+		["cast_back", Vector3(0, 6.0, 22.0), Vector3(0, 0.6, 4.0), 42.0],
+		["cast_close", Vector3(-3.4, 2.8, -6.4), Vector3(-3.4, 1.0, 0), 38.0],
+		["cast_side", Vector3(-12.0, 2.6, -4.0), Vector3(-3.0, 0.7, 1.0), 34.0]]
+	for v: Array in views:
+		cam.fov = v[3]
+		cam.look_at_from_position(v[1], v[2], Vector3.UP)
+		for f in 30:
+			for k in karts:
+				k.rig.animate(1.0 / 60.0)
+			await process_frame
+		_shot(v[0])
 	stage.free()
+
+
+func _menus() -> void:
+	var menu := Menu.new()
+	root.add_child(menu)
+	await _wait(140)
+	_shot("menu_title")
+	for screen: Array in [["modes", menu._open_modes], ["challenges", menu._open_challenges],
+			["records", menu._open_records], ["howto", menu._open_howto], ["settings", menu._open_settings],
+			["customize", menu._open_customize]]:
+		screen[1].call()
+		await _wait(40)
+		_shot("menu_%s" % screen[0])
+		menu._pop()
+		await _wait(5)
+	menu.free()
+
+
+func _setup() -> void:
+	var menu := Menu.new()
+	root.add_child(menu)
+	await _wait(10)
+	for m: String in ["race", "gp", "tt", "battle", "2p"]:
+		menu._push(menu._setup_screen(m))
+		await _wait(40)
+		_shot("setup_%s" % m)
+		menu._pop()
+		await _wait(5)
+	menu.free()
+
+
+## Split screen, battle, ink, weather and the memory card.
+func _modes() -> void:
+	await _race("mode_split", 2, {"players": 2, "racer2": 4}, 300)
+	await _race("mode_battle", 0, {"mode": "battle"}, 400)
+	await _race("mode_rain", 0, {"weather": "rain", "time": "dusk"}, 260)
+	await _race("mode_mirror", 1, {"weather": "snow", "time": "day", "mirror": true}, 260)
+	var race := _new_race(3, {})
+	await _wait(200)
+	race.player.ink_time = 3.0
+	race.player.item = "comet"
+	await _wait(20)
+	_shot("mode_ink")
+	race.free()
+	var mc := MemCard.new("save")
+	mc.notes.append("Gold trophy, Rocket Cup")
+	root.add_child(mc)
+	await _wait(110)
+	_shot("memcard")
+	mc.free()
+
+
+func _podium() -> void:
+	var race := _new_race(0, {})
+	await _wait(120)
+	race.player.finished = true
+	race.player.finish_time = race.race_time
+	race.finish_order.append(race.player)
+	race._show_results()
+	for stamp: Array in [[60, "swoop"], [115, "third"], [175, "winner"], [170, "results"]]:
+		await _wait(stamp[0])
+		_shot("podium_%s" % stamp[1])
+	race.free()
+
+
+## One track: the intro, then racing at three spots, a drift with sparks, and pause on track 0.
+func _track(ti: int) -> void:
+	var race := Race.new()
+	root.add_child(race)
+	race.setup(ti, ti, {"laps": 3, "autopilot": true, "seed": 3})
+	await _wait(80)
+	_shot("track%d_intro_fly" % ti)
+	await _wait(150)
+	_shot("track%d_intro_rival" % ti)
+	race.free()
+	race = _new_race(ti, {})
+	for i in 3:
+		await _wait(330)
+		_shot("track%d_race_%d" % [ti, i + 1])
+	# Catch the player mid-drift with charged sparks.
+	for i in 900:
+		await process_frame
+		if race.player.drifting and race.player.drift_charge > Kart.DRIFT_TIERS[1]:
+			break
+	_shot("track%d_drift" % ti)
+	if ti == 0:
+		race._set_paused(true)
+		await _wait(30)
+		_shot("pause")
+		race._set_paused(false)
+	race.free()
+
+
+# ---------------------------------------------------------------- helpers
+
+func _new_race(ti: int, extra: Dictionary) -> Race:
+	var opts := {"laps": 3, "autopilot": true, "seed": 3, "skip_countdown": true}
+	opts.merge(extra, true)
+	var race := Race.new()
+	root.add_child(race)
+	race.setup(ti, ti, opts)
+	return race
+
+
+func _race(shot: String, ti: int, extra: Dictionary, frames: int) -> void:
+	var race := _new_race(ti, extra)
+	await _wait(frames)
+	_shot(shot)
+	race.free()
+	await process_frame
 
 
 func _wait(frames: int) -> void:
@@ -121,7 +203,6 @@ func _wait(frames: int) -> void:
 		await process_frame
 
 
-func _shot(name: String) -> void:
-	var img := root.get_viewport().get_texture().get_image()
-	img.save_png("res://shots/%s.png" % name)
-	print("saved ", name)
+func _shot(shot: String) -> void:
+	root.get_viewport().get_texture().get_image().save_png("res://shots/%s.png" % shot)
+	print("saved ", shot)

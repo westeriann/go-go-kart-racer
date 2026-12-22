@@ -32,6 +32,26 @@ psx_affine={
 "type": "float",
 "value": 0.0
 }
+sky_up={
+"type": "color",
+"value": Color(1, 1, 1, 1)
+}
+sky_down={
+"type": "color",
+"value": Color(0.8, 0.8, 0.8, 1)
+}
+refl_top={
+"type": "color",
+"value": Color(0.4, 0.6, 1, 1)
+}
+refl_horizon={
+"type": "color",
+"value": Color(1, 0.9, 0.8, 1)
+}
+refl_ground={
+"type": "color",
+"value": Color(0.2, 0.2, 0.2, 1)
+}
 
 [physics]
 
