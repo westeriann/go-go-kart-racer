@@ -9,7 +9,8 @@ const TESTS := ["test_track_geometry", "test_mirror_and_hazards", "test_track_fe
 	"test_drift_boost", "test_drift_steering", "test_speed_classes", "test_pixelation_and_units", "test_lap_logic", "test_settings_file", "test_save_and_unlocks", "test_tagline", "test_menu_screens",
 	"test_custom_kart", "test_intro", "test_new_items", "test_split_screen", "test_demo_and_attract",
 	"test_time_trial", "test_battle", "test_grand_prix", "test_shortcut_lanes", "test_challenges",
-	"test_terrain", "test_sound_bank", "test_hit_grace", "test_button_prompts", "test_projectile_trails", "test_screens_fit"]
+	"test_terrain", "test_sound_bank", "test_hit_grace", "test_button_prompts", "test_projectile_trails", "test_screens_fit",
+	"test_drift_corners", "test_kart_tangles", "test_wall_squeeze"]
 
 
 ## With no arguments this runs everything. tools/run_tests.sh runs the parts below side
@@ -114,6 +115,132 @@ func test_screens_fit() -> bool:
 		await process_frame
 	menu.queue_free()
 	await process_frame
+	return true
+
+
+class Parked extends RefCounted:
+	var skill := 1.0
+
+	func update(_delta: float, _race: Race) -> void:
+		pass
+
+
+func _lone_race(ti: int, cc: int, keep: int) -> Race:
+	var race := Race.new()
+	root.add_child(race)
+	race.setup(ti, 0, {"laps": 9, "seed": 5, "skip_countdown": true, "skip_intro": true, "no_hud": true, "cc": cc})
+	# Everyone past the first few sits out, far away.
+	var idle := Parked.new()
+	var n := 1
+	for i in race.karts.size():
+		var k := race.karts[i]
+		if k == race.player:
+			continue
+		if n < keep:
+			n += 1
+			continue
+		race.drivers[k] = idle
+		k.set_physics_process(false)
+		k.position = Vector3(5000 + i * 50, 300, 5000)
+	return race
+
+
+func _place(race: Race, k: Kart, o: float, lat: float, turn: float, speed: float) -> void:
+	var t := race.track.tangent_at(o)
+	k.teleport(race.track.point_at(o) + race.track.right_at(o) * lat + Vector3.UP * 0.3, atan2(-t.x, -t.z) + turn)
+	k.frozen = false
+	k.track_offset = race.track.wrap_off(o)
+	k.lateral = lat
+	k.speed = speed
+	k.spin_time = 0.0
+	k.stall_time = 0.0
+
+
+## Someone on a keyboard can drift round the corners without ending up in the wall.
+func test_drift_corners() -> bool:
+	for run: Array in [[1, false, 0.1], [1, true, 0.2], [3, false, 0.15]]:
+		var drifts := 0
+		var crashes := 0
+		for ti: int in [0, 1, 3, 5]:
+			var race := _lone_race(ti, run[0], 1)
+			_place(race, race.player, 8.0, 0.0, 0.0, 0.0)
+			var d := KeyDriver.new(race.player, race.track, run[1])
+			race.drivers[race.player] = d
+			await _frames(60 * 18)
+			drifts += d.drifts
+			crashes += d.crashes
+			race.free()
+		check(drifts >= 12 and crashes <= drifts * float(run[2]), "%s keyboard drifts at %s stay out of the wall (%d of %d hit one)" % ["clumsy" if run[1] else "normal", Settings.CLASSES[run[0]], crashes, drifts])
+	return true
+
+
+## Karts thrown together at odd angles, often by a wall, always get going again and never
+## end up inside one another.
+func test_kart_tangles() -> bool:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4
+	var worst := 0.0
+	var merged := 0
+	var outside := 0
+	for ti: int in [0, 3]:
+		var race := _lone_race(ti, 1, 4)
+		var p := race.player
+		race.drivers[p] = KeyDriver.new(p, race.track)
+		var ks: Array[Kart] = [p]
+		for k in race.karts:
+			if k != p and k.is_physics_processing():
+				ks.append(k)
+		for trial in 10:
+			var o := rng.randf() * race.track.length
+			var side := signf(rng.randf() - 0.5)
+			for i in ks.size():
+				var lat := side * rng.randf_range(8.0, 13.2) if trial % 2 == 0 else rng.randf_range(-6.0, 6.0)
+				_place(race, ks[i], o + rng.randf_range(-3.0, 3.0) - i * 2.5, lat, rng.randf_range(-1.3, 1.3), rng.randf_range(10.0, 30.0))
+			var stuck := 0.0
+			var prev := p.global_position
+			for f in 200:
+				await physics_frame
+				var moved := Vector2(p.global_position.x - prev.x, p.global_position.z - prev.z).length() * 60.0
+				prev = p.global_position
+				if f < 45:
+					continue
+				if moved < 4.0 and p.spin_time <= 0.0:
+					stuck += 1.0 / 60.0
+				for k in ks:
+					var rel := k.global_position - p.global_position
+					if k != p and absf(rel.y) < 1.0 and Vector2(rel.x, rel.z).length() < 1.4:
+						merged += 1
+				if absf(p.lateral) > Track.EDGE + 0.1 and not p.on_shortcut:
+					outside += 1
+			worst = maxf(worst, stuck)
+		race.free()
+	check(worst < 1.0, "nobody stays stuck after a tangle (worst %.2f s)" % worst)
+	check(merged <= 6, "karts never sit inside each other (%d frames)" % merged)
+	check(outside == 0, "nobody is pushed through a wall (%d frames)" % outside)
+	return true
+
+
+## A rival leaning on you against the wall cannot push you into it or stop you.
+func test_wall_squeeze() -> bool:
+	var race := _lone_race(0, 1, 2)
+	var a := race.player
+	var b: Kart = null
+	for k in race.karts:
+		if k != a and k.is_physics_processing():
+			b = k
+	race.drivers[a] = KeyDriver.new(a, race.track)
+	race.drivers[b] = KeyDriver.new(b, race.track)
+	_place(race, a, 40.0, 13.2, 0.0, 26.0)
+	_place(race, b, 40.0, 10.5, -0.5, 28.0)
+	var out := 0.0
+	var slowest := 99.0
+	for f in 90:
+		await physics_frame
+		out = maxf(out, absf(a.lateral) - Track.EDGE)
+		slowest = minf(slowest, a.speed)
+	check(out <= 0.05, "squeezed against the wall you stay on your side of it (%.2f m)" % out)
+	check(slowest > 10.0, "and keep moving (slowest %.0f m/s)" % slowest)
+	race.free()
 	return true
 
 
@@ -616,6 +743,20 @@ func test_shortcut_lanes() -> bool:
 		check(resp <= 1, "%s: nobody gets stuck in the lane" % name)
 		race.free()
 		await process_frame
+	# Flat out with nitro into the Funhouse lane: nobody is thrown over its low rails.
+	var fast := Race.new()
+	root.add_child(fast)
+	fast.setup(5, 0, {"laps": 9, "autopilot": true, "no_hud": true, "seed": 7, "cc": 3, "skip_countdown": true, "skip_intro": true})
+	for k in fast.karts:
+		(fast.drivers[k] as AIDriver).force_shortcut = 1
+	await _frames(60 * 40)
+	var thrown := 0
+	var cuts := 0
+	for k in fast.karts:
+		thrown += k.respawns
+		cuts += k.shortcut_laps
+	check(cuts >= 10 and thrown <= 2, "200cc nitro into a shortcut keeps you in it (%d cuts, %d resets)" % [cuts, thrown])
+	fast.free()
 	return true
 
 

@@ -597,6 +597,7 @@ func _update_surface(k: Kart) -> void:
 			"ice": k.say("SLIPPERY!", Color(0.6, 0.9, 1.0))
 			"caramel", "mud": k.say("STICKY!", Color(0.9, 0.6, 0.3))
 	k.set_meta("surface", kind)
+	_read_road(k)
 	k.dust = _dust_color(kind, on_road)
 	k.push = track.conveyor_push(k.track_offset, k.lateral) if k.is_on_floor() else 0.0
 	_bumpers_and_rings(k)
@@ -609,6 +610,27 @@ func _update_surface(k: Kart) -> void:
 				if k in humans:
 					Sfx.play("boost")
 					k.say("BOOST PAD!", Color(1, 0.6, 0.1))
+
+
+## Tell a kart how the road runs where it is, for drifting round bends and for getting
+## unstuck. Off on shortcut lanes, at a fork it is steering into, and driving backwards.
+func _read_road(k: Kart) -> void:
+	var o := k.track_offset
+	var t := track.tangent_at(o)
+	k.road_yaw = atan2(-t.x, -t.z)
+	var with_road := k.forward().dot(t) > 0.0
+	k.road_known = with_road or k.speed < 3.0
+	k.turning_off = false
+	if k.on_shortcut:
+		k.road_known = false
+	for s: Dictionary in track.shortcuts:
+		var to_fork := track.wrap_delta(float(s["o0"]) - o)
+		if to_fork < 40.0 and to_fork > -25.0 and k.in_steer * float(s["side"]) > 0.05 and k.lateral * float(s["side"]) > 0.0:
+			k.road_known = false
+			k.turning_off = true
+	# The bend just ahead, where the kart will be by the time it has turned.
+	var ahead := o + k.speed * 0.12
+	k.road_curv = -track.tangent_at(ahead - 4.0).signed_angle_to(track.tangent_at(ahead + 5.0), Vector3.UP) / 9.0 if with_road else 0.0
 
 
 ## What the tyres throw up here; transparent on hard road.
@@ -638,8 +660,13 @@ func _bumpers_and_rings(k: Kart) -> void:
 			if fwd.dot(n) < 0.0:
 				var refl := fwd - 2.0 * fwd.dot(n) * n
 				k.yaw = lerp_angle(k.yaw, atan2(-refl.x, -refl.z), 0.6)
-			k.speed = maxf(k.speed * 0.75, 8.0)
-			k.velocity.y = 4.5
+				# Bounce down the road, not over the wall.
+				if k.road_known:
+					k.yaw = k.road_yaw + clampf(angle_difference(k.road_yaw, k.yaw), -0.45, 0.45)
+			k.speed = maxf(minf(k.speed * 0.75, 26.0), 8.0)
+			k.velocity.y = 3.6
+			k.drifting = false
+			k.drift_charge = 0.0
 			if _near_human(k):
 				Sfx.play("boing")
 			k.bumps += 1
@@ -868,13 +895,24 @@ func _kart_interactions(delta: float) -> void:
 		for j in range(i + 1, karts.size()):
 			var a := karts[i]
 			var b := karts[j]
-			var d := b.global_position - a.global_position
-			if absf(d.y) > 1.5:
+			var gap_y := b.global_position.y - a.global_position.y
+			if absf(gap_y) > 1.5 or a.global_position.distance_squared_to(b.global_position) > 36.0:
 				continue
-			d.y = 0.0
+			var size_a := 0.6 if a.shrink_time > 0.0 else 1.0
+			var size_b := 0.6 if b.shrink_time > 0.0 else 1.0
+			# Nose-to-tail capsules, so karts touch where their bodywork does.
+			var pa := Vector3(a.global_position.x, 0, a.global_position.z)
+			var pb := Vector3(b.global_position.x, 0, b.global_position.z)
+			var ax := a.forward() * Kart.HALF_LEN * size_a
+			var bx := b.forward() * Kart.HALF_LEN * size_b
+			var near := Geometry3D.get_closest_points_between_segments(pa - ax, pa + ax, pb - bx, pb + bx)
+			var d := near[1] - near[0]
+			if d.length_squared() < 0.0001:
+				d = pb - pa if pa.distance_squared_to(pb) > 0.0001 else a.right()
+				d = d.normalized() * 0.01
 			var dist := d.length()
-			var reach := 1.7 * (0.6 if a.shrink_time > 0.0 or b.shrink_time > 0.0 else 1.0)
-			if dist < reach and dist > 0.001:
+			var reach := Kart.RADIUS * (size_a + size_b)
+			if dist < reach:
 				var n := d / dist
 				var overlap := reach - dist
 				var wa := b.weight / (a.weight + b.weight)
@@ -884,12 +922,32 @@ func _kart_interactions(delta: float) -> void:
 					_hit(a, b)
 				elif b.shrink_time > 0.0 and a.shrink_time <= 0.0 and b.spin_time <= 0.0:
 					_hit(b, a)
-				a.global_position -= n * overlap * wa
-				b.global_position += n * overlap * wb
+				# Part them without pushing either through a wall: what one cannot give,
+				# the other does.
+				var room_a := -a.shove(-n * overlap * wa).dot(n)
+				var room_b := b.shove(n * (overlap - room_a)).dot(n)
+				if room_a + room_b < overlap - 0.01:
+					a.shove(-n * (overlap - room_a - room_b))
 				var closing := (a.velocity - b.velocity).dot(n)
-				if closing > 1.0:
-					a.speed *= 1.0 - 0.12 * wa
-					b.speed *= 1.0 - 0.12 * wb
+				if closing > 0.0:
+					# One clean bounce, shared by weight. It leaves them moving apart, so
+					# they cannot grind each other to a halt.
+					var push := n * (closing * 1.25 + 0.8)
+					a.take_knock(-push * wa)
+					b.take_knock(push * wb)
+					a.velocity -= push * wa
+					b.velocity += push * wb
+				# Nose first into someone: glance off to the side they are not on.
+				for e: Array in [[a, n, pb - pa], [b, -n, pa - pb]]:
+					var k: Kart = e[0]
+					var square := k.forward().dot(e[1])
+					if square > 0.45 and k.spin_time <= 0.0 and not k.drifting:
+						var away := signf(k.right().dot(e[2]))
+						k.yaw += (away if away != 0.0 else 1.0) * square * 1.3 * delta
+				var bump_key := "b%d_%d" % [i, j]
+				if closing > 2.0 and not _near_cd.has(bump_key):
+					_near_cd[bump_key] = 0.45
+					_near_cd["%d_%d" % [i, j]] = 2.0
 					var heavier := a if a.weight >= b.weight else b
 					var lighter := b if heavier == a else a
 					heavier.add_nitro(4.0)
@@ -904,7 +962,7 @@ func _kart_interactions(delta: float) -> void:
 							var cam := camera_for(h)
 							if cam:
 								cam.add_trauma(0.25)
-			elif dist < 3.2 and a.speed > 18.0 and b.speed > 18.0:
+			elif dist < 3.0 and a.speed > 18.0 and b.speed > 18.0:
 				var key := "%d_%d" % [i, j]
 				if not _near_cd.has(key):
 					_near_cd[key] = 2.0

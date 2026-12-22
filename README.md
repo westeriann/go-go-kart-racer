@@ -131,9 +131,9 @@ beating a lap time in Time Trial.
 
 ## How to drive fast
 
-- **Drift:** hold drift and steer (at the hop or any time after it) to start sliding. While
-  drifting, steer into the corner to tighten the arc or out of it to widen it into a gentle
-  curve, so you can hold one drift through a whole bend. You keep your speed. Sparks go blue,
+- **Drift:** hold drift and steer into a corner to start sliding. The slide follows the bend
+  by itself; steer into the corner to hug the inside or out of it to run wide, and it eases
+  you back if you are about to slide into a wall. You keep your speed. Sparks go blue,
   then orange, then pink, faster the more you work the stick. Release for a boost that gets
   longer with each colour.
 - **Turbo start:** start holding accelerate during the "2". If you hold too early,
@@ -244,7 +244,9 @@ selected, fits the 480p screen and returns the cursor when you go back. It cover
 track's set pieces and surfaces, the save file and unlocks, the new items, split screen, the
 demo, time trial ghosts, battle scoring and a whole Grand Prix. It checks that every shortcut
 leaves the road through a wall gap and that AI karts can drive it lap after lap, and it checks
-the challenge rules, stars and star unlocks. It also runs a full AI race on each track at
+the challenge rules, stars and star unlocks. A simulated keyboard player drifts round the
+corners and gets thrown into pile-ups, to check that drifts stay off the walls and that
+crashes never leave a kart stuck, overlapping another or behind a wall. It also runs a full AI race on each track at
 100cc and 200cc.
 
 Known issue: with the .NET build of Godot 4.7.2, the headless test runner sometimes crashes

@@ -5,6 +5,9 @@ extends RefCounted
 
 var kart: Kart
 var track: Track
+## The most speed (m/s) a kart can carry into a shortcut entrance.
+const FORK_SPEED := 41.0
+
 var lane_pos := 0.0
 var phase := 0.0
 var skill := 1.0
@@ -77,6 +80,10 @@ func update(delta: float, race: Race) -> void:
 	if absf(ang) > (0.6 if not self.lane.is_empty() else 1.0) and kart.speed > 14.0:
 		kart.in_brake = 0.6
 		kart.in_throttle = 0.0
+	# Brake for a shortcut entrance: flat out, a fast kart cannot turn in tightly enough.
+	if not self.lane.is_empty() and not kart.on_shortcut and not _lane_in and kart.speed > FORK_SPEED:
+		kart.in_throttle = 0.0
+		kart.in_brake = 0.6
 	# Drift through corners that bend more than ~30 degrees.
 	var curv := track.tangent_at(o + 8.0).signed_angle_to(track.tangent_at(o + 34.0), Vector3.UP)
 	if not self.lane.is_empty():
@@ -98,7 +105,9 @@ func update(delta: float, race: Race) -> void:
 	if not self.lane.is_empty() or _lane_go:
 		kart.in_drift = false
 	# Nitro on straights when the meter is healthy.
-	kart.in_nitro = (kart.nitro > 45.0 and absf(curv) < 0.15 and not kart.drifting) or (not self.lane.is_empty() and kart.on_shortcut and kart.nitro > 5.0)
+	# Not on the way into a shortcut: arriving too fast means missing the turn.
+	var turning_off := _lane_go or (not self.lane.is_empty() and not kart.on_shortcut)
+	kart.in_nitro = (kart.nitro > 45.0 and absf(curv) < 0.15 and not kart.drifting and not turning_off) or (not self.lane.is_empty() and kart.on_shortcut and kart.nitro > 5.0)
 	# Items.
 	if kart.item != "" and kart.item_roll <= 0.0:
 		_item_wait += delta
@@ -143,7 +152,7 @@ func _shortcut_target(o: float, look: float) -> Vector3:
 	if lane.is_empty():
 		var s: Dictionary = track.shortcuts[0]
 		var to_fork := track.wrap_delta(float(s["o0"]) - o)
-		if to_fork > 0.0 and to_fork < 60.0 and _lane_lap != kart.raw_lap:
+		if to_fork > 0.0 and to_fork < 110.0 and _lane_lap != kart.raw_lap:
 			_lane_lap = kart.raw_lap
 			var chance := 0.15 + cutter * 0.45
 			var boosted := kart.nitro > 30.0 or kart.item == "soda" or kart.boost_time > 0.0
@@ -158,8 +167,9 @@ func _shortcut_target(o: float, look: float) -> Vector3:
 			_lane_go = false
 			if kart.item == "soda":
 				_item_wait = 99.0
-		elif _lane_go and to_fork > 0.0:
-			# Move over to the inside of the road early, so the turn-in is gentle.
+		elif _lane_go and to_fork > 0.0 and to_fork < 112.0:
+			# Move over to the inside of the road early: a gentle turn-in, and past any ramp
+			# that would fly it over the entrance.
 			var at := o + minf(look, to_fork)
 			return track.point_at(at) + track.right_at(at) * float(s["side"]) * (Track.ROAD_HALF - 2.5)
 		else:

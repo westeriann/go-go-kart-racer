@@ -10,9 +10,21 @@ signal spoke(kart: Kart, text: String, kind: String)
 const GRAVITY := 24.0
 const DRIFT_TIERS := [0.6, 1.25, 2.0]
 const DRIFT_BOOST := [0.6, 1.0, 1.55]
-## Drift turn rate (share of the normal turn rate) when steering out of, neutral to and
-## into the drift. Out gives a wide, almost straight arc; in tightens it.
-const DRIFT_TURN := [0.22, 0.78, 1.45]
+## Drift arcs, as turning radii in metres, so a drift takes the same line in every class.
+## Hands off, a drift follows the road's own bend (DRIFT_ARC on open ground), between
+## DRIFT_TIGHT and DRIFT_WIDE. The stick then tightens or widens it by DRIFT_IN / DRIFT_OUT.
+const DRIFT_ARC := 48.0
+const DRIFT_TIGHT := 15.0
+const DRIFT_WIDE := 110.0
+const DRIFT_IN := 34.0
+const DRIFT_OUT := 30.0
+## How far from the middle of the road a drift may be heading, on the inside and outside
+## of the bend, before it is eased back. Steering in all the way hugs the inside kerb.
+const GUARD_IN := 5.5
+const GUARD_OUT := 8.5
+## A kart's footprint: a capsule this long (half) and this wide (radius).
+const HALF_LEN := 0.75
+const RADIUS := 0.85
 const DRIFT_NAMES := ["DRIFT BOOST!", "SUPER DRIFT!", "ULTRA DRIFT!"]
 const TIER_COLORS := [Color(0.35, 0.7, 1.0), Color(1.0, 0.55, 0.1), Color(1.0, 0.3, 1.0)]
 const BASE_SPEED := 27.0
@@ -42,7 +54,21 @@ var in_steer := 0.0
 var in_drift := false
 var in_nitro := false
 
+# The road here, written by Race each frame: its direction, how it bends (radians per
+# metre, right is positive) and whether that is worth following.
+var road_known := false
+var road_yaw := 0.0
+var road_curv := 0.0
+## Steering towards the mouth of a shortcut: nothing should hold the kart on the road.
+var turning_off := false
+
 # Motion state
+## Knocked sideways or backwards by another kart; fades in a fraction of a second.
+var knock := Vector3.ZERO
+var _drift_rate := 0.0
+## Seconds left of the easing that carries on after a drift is let go.
+var _ease_out := 0.0
+var _stuck_t := 0.0
 var speed := 0.0
 var yaw := 0.0
 var frozen := true
@@ -186,6 +212,8 @@ func teleport(pos: Vector3, new_yaw: float) -> void:
 	rotation = Vector3(0, yaw, 0)
 	speed = 0.0
 	velocity = Vector3.ZERO
+	knock = Vector3.ZERO
+	_stuck_t = 0.0
 	drifting = false
 	drift_charge = 0.0
 	trick_time = -1.0
@@ -266,10 +294,14 @@ func _physics_process(delta: float) -> void:
 			drift_charge = 0.0
 			drift_tier = -1
 			drift_time = 0.0
+			# Carry on from the turn already being made, so the slide eases in.
+			_drift_rate = turn_rate * 0.5
 	elif drift_pressed and airtime > 0.05 and trick_time < 0.0 and not trick_done and spin_time <= 0.0:
 		trick_time = 0.0
 		if is_player:
 			Sfx.play("trick")
+	if turning_off:
+		_ease_out = 0.0
 	if drifting:
 		if not in_drift:
 			_release_drift()
@@ -307,19 +339,28 @@ func _physics_process(delta: float) -> void:
 	var rate := 0.0
 	if spin_time <= 0.0 and stall_time <= 0.0:
 		if drifting:
-			# Steer within the drift: out of it for a wide arc, into it for a tight one.
-			var into_amt := clampf(in_steer * drift_dir, -1.0, 1.0)
-			var share: float = lerpf(DRIFT_TURN[1], DRIFT_TURN[2], into_amt) if into_amt >= 0.0 else lerpf(DRIFT_TURN[1], DRIFT_TURN[0], -into_amt)
-			rate = drift_dir * turn_rate * share
+			_drift_rate = lerpf(_drift_rate, _drift_turn(), 1.0 - exp(-9.0 * delta))
+			rate = drift_dir * _drift_rate
 		else:
 			var steer_scale := clampf(absf(speed) / 6.0, 0.0, 1.0)
 			var high := clampf(absf(speed) / (max_speed * 1.4), 0.0, 1.0)
 			rate = in_steer * turn_rate * steer_scale * (1.0 - 0.3 * high)
 			if speed < -0.5:
 				rate = -rate
+			elif _ease_out > 0.0 and road_known:
+				# Straightening up: no diving off the inside with the wheel still turned.
+				var ease := maxf(0.0, _edge_ease(-angle_difference(road_yaw, yaw) * drift_dir, speed))
+				rate -= drift_dir * ease * minf(1.0, _ease_out * 4.0)
 	if not grounded:
 		rate *= 0.4
 	yaw -= rate * delta
+	# Wedged against something with the throttle down: swing the nose back to the road.
+	if in_throttle > 0.5 and spin_time <= 0.0 and stall_time <= 0.0 and grounded and Vector2(get_real_velocity().x, get_real_velocity().z).length() < 3.0:
+		_stuck_t += delta
+	else:
+		_stuck_t = maxf(0.0, _stuck_t - delta * 3.0)
+	if _stuck_t > 0.3 and road_known:
+		yaw = rotate_toward(yaw, road_yaw, 3.2 * delta)
 
 	# --- Speed ---
 	var top := max_speed * surface_mult * rubber * (0.72 if shrink_time > 0.0 else 1.0)
@@ -354,6 +395,8 @@ func _physics_process(delta: float) -> void:
 		h = _ice_h
 	else:
 		_ice_h = h
+	h += knock
+	knock *= exp(-5.0 * delta)
 	if grounded:
 		var n := get_floor_normal()
 		var hv := h - n * h.dot(n)
@@ -364,12 +407,20 @@ func _physics_process(delta: float) -> void:
 		velocity = Vector3(h.x, velocity.y - GRAVITY * delta, h.z)
 	rotation = Vector3(0.0, yaw, 0.0)
 	move_and_slide()
+	# Shortcut lanes have low rails: do not let the lip at the entrance throw a
+	# boosting kart over them. (The usual floor snap is skipped going uphill.)
+	if on_shortcut and grounded and not is_on_floor():
+		floor_snap_length = 1.5
+		apply_floor_snap()
+		floor_snap_length = 0.6
 
 	# Walls: lose speed by how square the hit was, then glance off.
 	for i in get_slide_collision_count():
 		var c := get_slide_collision(i)
 		var n := c.get_normal()
 		if absf(n.y) < 0.55:
+			# A wall soaks up the knock instead of holding the kart against it.
+			knock -= n * minf(0.0, knock.dot(n))
 			var impact := -fwd.dot(n)
 			if impact > 0.15:
 				speed *= 1.0 - 0.6 * impact
@@ -378,7 +429,7 @@ func _physics_process(delta: float) -> void:
 					rig.emote("angry", 0.7)
 				var along := (fwd - n * fwd.dot(n))
 				along.y = 0.0
-				if along.length() > 0.05:
+				if along.length() > 0.05 and _stuck_t < 0.3:
 					var target_yaw := atan2(-along.x, -along.z)
 					yaw = lerp_angle(yaw, target_yaw, 0.35 * impact)
 				if drifting and impact > 0.5:
@@ -395,12 +446,61 @@ func _physics_process(delta: float) -> void:
 	_update_visual(delta)
 
 
+## Turn rate of the current drift, positive into the drift.
+func _drift_turn() -> float:
+	var v := maxf(absf(speed), 8.0)
+	var handling := clampf(turn_rate / (BASE_TURN * sqrt(class_mult)), 0.85, 1.2)
+	var arc := v / DRIFT_ARC
+	# How far the nose points into the bend compared with the road.
+	var lean := 0.0
+	if road_known:
+		arc = clampf(road_curv * drift_dir * v, v / DRIFT_WIDE, v / DRIFT_TIGHT)
+		lean = -angle_difference(road_yaw, yaw) * drift_dir
+	var into_amt := clampf(in_steer * drift_dir, -1.0, 1.0)
+	var want := arc
+	if into_amt >= 0.0:
+		# Less and less extra bite as the nose swings across the road.
+		want += into_amt * v / DRIFT_IN * handling * clampf(1.1 - lean * 2.4, 0.0, 1.0)
+	else:
+		want = maxf(arc + into_amt * v / DRIFT_OUT * handling, -v / 60.0)
+	if road_known:
+		want -= _edge_ease(lean, v)
+	return want
+
+
+## Where the kart will be across the road in half a second, seen from the bend it is
+## drifting round. Heading for a wall, this much turn brings it back.
+func _edge_ease(lean: float, v: float) -> float:
+	var there := lateral * drift_dir + sin(lean) * v * 0.5
+	var over := maxf(0.0, there - GUARD_IN) + minf(0.0, there + GUARD_OUT)
+	return clampf(over * 0.35, -1.0, 1.0) * v / 18.0
+
+
+## Shove the kart across the ground, stopping at walls. Returns how far it really went.
+func shove(by: Vector3) -> Vector3:
+	var from := global_position
+	var c := move_and_collide(by, false, 0.001, true)
+	if c:
+		# Slide what is left along the ground or the wall.
+		move_and_collide(c.get_remainder().slide(c.get_normal()), false, 0.001, true)
+	return global_position - from
+
+
+## Another kart hit this one: along its nose that changes its speed, across it slides.
+func take_knock(dv: Vector3) -> void:
+	var fwd := forward()
+	var along := dv.dot(fwd)
+	speed = clampf(speed + along, -5.0, maxf(speed, max_speed * 1.15))
+	knock = (knock + dv - fwd * along).limit_length(8.0)
+
+
 func _tick_timers(delta: float) -> void:
 	boost_time = maxf(0.0, boost_time - delta)
 	if boost_time <= 0.0:
 		boost_mult = 1.0
 	spin_time = maxf(0.0, spin_time - delta)
 	stall_time = maxf(0.0, stall_time - delta)
+	_ease_out = maxf(0.0, _ease_out - delta)
 	grace_time = maxf(0.0, grace_time - delta)
 	shield_time = maxf(0.0, shield_time - delta)
 	rush_time = maxf(0.0, rush_time - delta)
@@ -425,6 +525,7 @@ func _tier_for(charge: float) -> int:
 
 func _release_drift() -> void:
 	var tier := _tier_for(drift_charge)
+	_ease_out = 0.55
 	drifting = false
 	drift_charge = 0.0
 	drift_tier = -1

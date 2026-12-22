@@ -56,6 +56,8 @@ Sources:
 | Base top speed | 27 m/s × racer speed stat |
 | Drift tiers (seconds held) | 0.6 / 1.25 / 2.0 |
 | Drift boost length (seconds) | 0.6 / 1.0 / 1.55 |
+| Drift radius | follows the road, 15–110 m; the stick tightens or widens it (`Kart.DRIFT_IN`, `DRIFT_OUT`) |
+| Kart footprint | capsule, 0.85 m radius, 3.2 m long (`Kart.RADIUS`, `HALF_LEN`) |
 | Safe time after a hit | 1.5 s (`Kart.GRACE`) |
 | Turbo start window | start holding accelerate 0.45–1.3 s before GO |
 | Too-early stall | holding for more than 2.2 s before GO |
