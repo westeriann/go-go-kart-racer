@@ -295,7 +295,10 @@ func _physics_process(delta: float) -> void:
 			trick_done = true
 
 	# --- Nitro (Burnout-style: you earn it by driving dangerously) ---
+	var was_nitro := nitro_active
 	nitro_active = in_nitro and nitro > 0.0 and spin_time <= 0.0 and stall_time <= 0.0
+	if nitro_active and not was_nitro and is_player:
+		Sfx.play("nitro")
 	if nitro_active:
 		nitro = maxf(0.0, nitro - 32.0 * delta)
 		apply_boost(0.12, 1.32)

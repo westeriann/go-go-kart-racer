@@ -363,7 +363,7 @@ func _view_effects() -> void:
 			if spec[1] < 0.0:
 				continue
 			skids.track(k.wheels[w], sliding, k.visual.global_transform * Vector3(spec[0], 0.0, spec[1]) if sliding else Vector3.ZERO, n)
-		k.hidden_from_camera = cameras.size() == 1 and k != player and cameras[0].current and cameras[0].global_position.distance_squared_to(k.global_position + Vector3.UP) < 18.0
+		k.hidden_from_camera = cameras.size() == 1 and k != player and cameras[0].current and cameras[0].global_position.distance_squared_to(k.global_position + Vector3.UP) < 24.0
 
 
 ## Input action for human `i`: shared actions alone, p1_/p2_ ones in split-screen.
@@ -839,6 +839,8 @@ func _update_places() -> void:
 			continue
 		if old[passer] > passer.place and old[passed] < passed.place and passer.global_position.distance_to(passed.global_position) < 10.0:
 			passer.look_at_kart(passed, 0.7)
+			if passer in humans:
+				Sfx.play("pass")
 			passer.react("taunt", 0.45)
 			passed.react("angry", 0.35)
 

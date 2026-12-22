@@ -522,10 +522,7 @@ func _build_start() -> void:
 
 func _build_pads() -> void:
 	for pad in pads:
-		var m := Retro.two_sided(Retro.unshaded(Color.WHITE, Retro.chevron(Color(1.0, 0.45, 0.05), Color(1.0, 0.95, 0.3)), Vector3(1, 1, 1)))
-		m.emission_enabled = true
-		m.emission = Color(1.0, 0.6, 0.1)
-		m.emission_energy_multiplier = 0.8
+		var m := Retro.two_sided(Retro.unshaded(Color.WHITE, Retro.chevron(Color(0.86, 0.2, 0.04), Color(1.0, 0.84, 0.16)), Vector3(1, 1, 1)))
 		pad_materials.append(m)
 		# u runs along the pad: one chevron per 3 m.
 		var st := SurfaceTool.new()
